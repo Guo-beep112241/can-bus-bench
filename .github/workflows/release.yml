@@ -1,0 +1,106 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  gui:
+    name: GUI (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ci/can-bus-test
+      - uses: actions/checkout@v4
+        with:
+          repository: trident-rm/fleet-2027
+          path: fleet-2027/fleet-2027
+          token: ${{ secrets.FLEET_2027_TOKEN || github.token }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+      - name: Install Linux GUI libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libudev-dev libxkbcommon-dev libwayland-dev libx11-dev \
+            libgl1-mesa-dev libvulkan-dev pkg-config
+      - name: Build
+        working-directory: ci/can-bus-test
+        run: cargo build --release -p can-bus-gui
+      - name: Package
+        working-directory: ci/can-bus-test
+        shell: bash
+        run: |
+          mkdir -p dist
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp target/release/can-bus-gui.exe dist/
+          else
+            cp target/release/can-bus-gui dist/
+          fi
+          cp README.md dist/
+          cp -R docs dist/docs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: can-bus-gui-${{ matrix.os }}
+          path: ci/can-bus-test/dist
+
+  firmware:
+    name: Firmware
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ci/can-bus-test
+      - uses: actions/checkout@v4
+        with:
+          repository: trident-rm/fleet-2027
+          path: fleet-2027/fleet-2027
+          token: ${{ secrets.FLEET_2027_TOKEN || github.token }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          targets: thumbv7em-none-eabihf
+      - name: Build
+        working-directory: ci/can-bus-test/firmware
+        run: cargo build --release
+      - name: Package
+        working-directory: ci/can-bus-test/firmware
+        run: |
+          mkdir -p dist
+          cp target/thumbv7em-none-eabihf/release/can-bus-test dist/
+          cp README.md dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: can-bus-firmware
+          path: ci/can-bus-test/firmware/dist
+
+  publish:
+    name: Publish
+    needs: [gui, firmware]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Flatten
+        run: |
+          find artifacts -type f -exec cp {} . \;
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            can-bus-gui
+            can-bus-gui.exe
+            can-bus-test
+            README.md
+          fail_on_unmatched_files: false

@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  host:
+    name: Host (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out the platform
+        uses: actions/checkout@v4
+        with:
+          path: ci/can-bus-test
+      # The path dependencies expect ../../fleet-2027/fleet-2027 from the project root.
+      # FLEET_2027_TOKEN is only needed when the fleet repository is private; a public
+      # repository works with the default token.
+      - name: Check out fleet-2027
+        uses: actions/checkout@v4
+        with:
+          repository: trident-rm/fleet-2027
+          path: fleet-2027/fleet-2027
+          token: ${{ secrets.FLEET_2027_TOKEN || github.token }}
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: rustfmt, clippy
+      - name: Install Linux GUI libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libudev-dev libxkbcommon-dev libwayland-dev libx11-dev \
+            libgl1-mesa-dev libvulkan-dev pkg-config
+      - name: Format
+        working-directory: ci/can-bus-test
+        run: cargo fmt --all --check
+      - name: Clippy
+        working-directory: ci/can-bus-test
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        working-directory: ci/can-bus-test
+        run: cargo test --workspace
+      - name: Build the GUI
+        working-directory: ci/can-bus-test
+        run: cargo build --release -p can-bus-gui
+
+  firmware:
+    name: Firmware
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the platform
+        uses: actions/checkout@v4
+        with:
+          path: ci/can-bus-test
+      - name: Check out fleet-2027
+        uses: actions/checkout@v4
+        with:
+          repository: trident-rm/fleet-2027
+          path: fleet-2027/fleet-2027
+          token: ${{ secrets.FLEET_2027_TOKEN || github.token }}
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: rustfmt, clippy
+          targets: thumbv7em-none-eabihf
+      - name: Format
+        working-directory: ci/can-bus-test/firmware
+        run: cargo fmt --check
+      - name: Clippy
+        working-directory: ci/can-bus-test/firmware
+        run: cargo clippy --release -- -D warnings
+      - name: Build
+        working-directory: ci/can-bus-test/firmware
+        run: cargo build --release
