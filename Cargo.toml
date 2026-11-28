@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["can-bus-core", "gui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+can-bus-core = { path = "can-bus-core" }
+# Read-only path dependencies into the team's firmware repository. This project never writes
+# there; see the README for the expected sibling checkout.
+can-frame = { path = "../../fleet-2027/fleet-2027/embedded-kit/can-frame" }
+devices = { path = "../../fleet-2027/fleet-2027/embedded-kit/devices" }
+validate = { path = "../../fleet-2027/fleet-2027/embedded-kit/validate" }
+embassy-time = { version = "0.5" }
+
+[profile.dev]
+opt-level = 1
+debug = 2
+
+[profile.release]
+debug = 2
+lto = "thin"
+opt-level = "s"

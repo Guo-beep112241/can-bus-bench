@@ -1,0 +1,12 @@
+[package]
+name = "can-bus-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+can-frame.workspace = true
+devices.workspace = true
+validate.workspace = true
+embassy-time = { workspace = true, features = ["tick-hz-1_000_000"] }
