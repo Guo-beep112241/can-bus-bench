@@ -22,7 +22,7 @@ use static_cell::StaticCell;
 
 const USB_PACKET: usize = 64;
 const LINE_BYTES: usize = 512;
-const TELEMETRY_BITS: usize = 6144;
+const TELEMETRY_BITS: usize = 8192;
 const CONSOLE_BITS: usize = 3072;
 const CONTROL_HZ: u64 = 1000;
 const RUNNING_TELEMETRY_MS: u64 = 10;
@@ -267,6 +267,8 @@ async fn main(spawner: Spawner) {
                 if !try_send_bytes(telemetry.as_bytes()) {
                     app.note_telemetry_drop();
                 }
+            } else {
+                app.note_telemetry_drop();
             }
         }
         watchdog.pet();
