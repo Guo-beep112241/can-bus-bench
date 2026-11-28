@@ -43,11 +43,11 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            cp target/release/can-bus-gui.exe dist/
-          else
-            cp target/release/can-bus-gui dist/
-          fi
+          case "${{ runner.os }}" in
+            Windows) cp target/release/can-bus-gui.exe dist/can-bus-gui-windows.exe ;;
+            macOS) cp target/release/can-bus-gui dist/can-bus-gui-macos ;;
+            Linux) cp target/release/can-bus-gui dist/can-bus-gui-linux ;;
+          esac
           cp README.md dist/
           cp -R docs dist/docs
       - uses: actions/upload-artifact@v4
@@ -99,8 +99,9 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            can-bus-gui
-            can-bus-gui.exe
+            can-bus-gui-linux
+            can-bus-gui-macos
+            can-bus-gui-windows.exe
             can-bus-test
             README.md
           fail_on_unmatched_files: false
