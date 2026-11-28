@@ -1,0 +1,26 @@
+[package]
+name = "devices"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Built only as a path dependency, or on the host for its tests.
+
+[dependencies]
+can-frame = { workspace = true }
+# The BMI088's SPI bus, pins and delay, as traits: no HAL, so it still builds on the host.
+embedded-hal = { workspace = true }
+# `check!` on every motor reply and command: counted, and logged with the `defmt` feature.
+validate = { workspace = true }
+defmt = { workspace = true, optional = true }
+# `Expiring`'s arrival times and timeouts.
+embassy-time = { workspace = true }
+
+[features]
+# Logs each failed `check!` with defmt; for a firmware that logs.
+defmt = ["dep:defmt"]
+
+[dev-dependencies]
+# `failures_on_this_thread`, for the tests to see their own checks fail.
+validate = { workspace = true, features = ["std"] }

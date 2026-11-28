@@ -1,0 +1,10 @@
+[package]
+name = "can-frame"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Built only as a path dependency. No dependencies, so everything built on it builds for the host.
+
+[dependencies]

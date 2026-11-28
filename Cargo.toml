@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["can-bus-core", "gui"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,10 +11,10 @@ publish = false
 
 [workspace.dependencies]
 can-bus-core = { path = "can-bus-core" }
-# Read-only path dependencies into the team's firmware repository. This project never writes
-# there; see the README for the expected sibling checkout.
-can-frame = { path = "../../fleet-2027/fleet-2027/embedded-kit/can-frame" }
-devices = { path = "../../fleet-2027/fleet-2027/embedded-kit/devices" }
+# Vendored from fleet-2027; see vendor/UPSTREAM.md for the source revision. This project does not
+# modify them, so they can be resynced from upstream.
+can-frame = { path = "vendor/embedded-kit/can-frame" }
+devices = { path = "vendor/embedded-kit/devices" }
 embassy-time = { version = "0.5" }
 
 [profile.dev]

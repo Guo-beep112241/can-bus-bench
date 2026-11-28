@@ -1,0 +1,70 @@
+[package]
+name = "dm-mc02"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Firmware uses this library on the MCU; its tests and doctests run on the host.
+
+[dependencies]
+devices = { workspace = true }
+can-frame = { workspace = true }
+# `unstable-pac` for the one register block embassy does not program: FDCAN delay compensation.
+embassy-stm32 = { workspace = true, features = [
+    "stm32h723vg",
+    "time",
+    "exti",
+    "unstable-pac",
+] }
+embassy-time = { workspace = true, features = ["tick-hz-1_000_000"] }
+embedded-can = { workspace = true }
+static_cell = { workspace = true }
+
+[target.'cfg(target_os = "none")'.dependencies]
+# Supplies defmt.x for the workspace's shared MCU linker flags.
+defmt = { workspace = true }
+cortex-m = { workspace = true }
+cortex-m-rt = { workspace = true }
+rtt-target = { workspace = true, features = ["defmt"] }
+embassy-stm32 = { workspace = true, features = ["rt", "time-driver-tim2"] }
+
+[target.'cfg(not(target_os = "none"))'.dependencies]
+critical-section = { workspace = true, features = ["std"] }
+embassy-time = { workspace = true, features = ["std", "generic-queue-8"] }
+
+[workspace]
+resolver = "3"
+members = ["."]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+can-frame = { path = "../../embedded-kit/can-frame" }
+cortex-m = { version = "0.7.10" }
+cortex-m-rt = { version = "0.7.7" }
+critical-section = { version = "1.2" }
+defmt = { version = "1.2" }
+devices = { path = "../../embedded-kit/devices" }
+dm-mc02 = { path = "." }
+embassy-executor = { version = "0.10" }
+embassy-stm32 = { version = "0.6", default-features = false }
+embassy-sync = { version = "0.8" }
+embassy-time = { version = "0.5" }
+embassy-usb = { version = "0.6", default-features = false }
+embedded-can = { version = "0.4" }
+rtt-target = { version = "0.6" }
+static_cell = { version = "2.1" }
+
+[profile.dev]
+opt-level = 1
+debug = 2
+
+[profile.release]
+debug = 2
+lto = "thin"
+opt-level = "s"

@@ -1,0 +1,17 @@
+[package]
+name = "validate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Built only as a path dependency, or on the host for its tests. No dependencies: `check!` logs
+# through the calling crate's own `defmt`.
+
+[features]
+# Also counts failures per thread, for a crate's host tests to read: `failures_on_this_thread`.
+std = []
+
+[lints.rust]
+# `check!` expands `cfg(feature = "defmt")` in the calling crate; this crate's own tests call it.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("defmt"))'] }

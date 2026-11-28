@@ -1,5 +1,8 @@
 # CAN bus bench
 
+English version | [中文版](README.zh-CN.md)
+
+
 This bench is aim to test the realtime canbus load with multiple motors on one canbus.
 
 The main controller is DM-MC-board02 designed by Damiao Technology.
@@ -18,7 +21,9 @@ the motors on its bus and shows the bus load, loss rate and speed curves live.
 - Bus: CAN1, classic CAN, 1 Mbit/s.
 - Data: 100 Hz telemetry (50 Hz above 16 motors), 1 kHz control and counters, CSV log.
 
-![The GUI in demo mode](docs/gui-demo.png)
+
+
+
 
 ## Supported motors
 
@@ -45,8 +50,8 @@ can-bus-test/
 ├── can-bus-core/       no_std protocol catalogue, slot table, PID, statistics, telemetry
 ├── firmware/           the DM-MC-02 image; USB, CAN and 1 kHz loop, no motor protocol
 ├── gui/                the eframe/egui serial console
+├── vendor/             vendored fleet-2027 crates: can-frame, validate, devices, dm-mc02
 ├── docs/               protocols, custom descriptor, wiring
-├── scripts/            fleet-2027 checkout helper
 └── .github/workflows/  host and firmware checks, release artifacts
 ```
 
@@ -58,15 +63,8 @@ catalogue; neither has a copy of the protocol table.
 - Rust 1.100.0, as pinned by `rust-toolchain.toml`; `rustfmt`, `clippy`, and the
   `thumbv7em-none-eabihf` target.
 - `probe-rs` and a CMSIS-DAP, ST-Link or J-Link probe.
-- `fleet-2027` as a read-only sibling. The path dependencies expect
-  `can-bus-test/../../fleet-2027/fleet-2027`:
-
-```sh
-cd can-bus-test
-./scripts/setup-fleet.sh
-```
-
-
+- No separate checkout: `can-frame`, `validate`, `devices` and `dm-mc02` are vendored under
+  `vendor/` at the revision recorded in [vendor/UPSTREAM.md](vendor/UPSTREAM.md).
 
 Linux GUI packages: `libudev-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`,
 `libgl1-mesa-dev`, `pkg-config`. macOS and Windows need no extra package.

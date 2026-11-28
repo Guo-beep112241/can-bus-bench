@@ -17,15 +17,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: ci/can-bus-test
-      # The path dependencies expect ../../fleet-2027/fleet-2027 from the project root.
-      # FLEET_2027_TOKEN is only needed when the fleet repository is private; a public
-      # repository works with the default token.
-      - name: Check out fleet-2027
-        uses: actions/checkout@v4
-        with:
-          repository: trident-rm/fleet-2027
-          path: fleet-2027/fleet-2027
-          token: ${{ secrets.FLEET_2027_TOKEN || github.token }}
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
         with:
@@ -59,12 +50,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: ci/can-bus-test
-      - name: Check out fleet-2027
-        uses: actions/checkout@v4
-        with:
-          repository: trident-rm/fleet-2027
-          path: fleet-2027/fleet-2027
-          token: ${{ secrets.FLEET_2027_TOKEN || github.token }}
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
         with:
