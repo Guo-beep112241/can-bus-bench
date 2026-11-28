@@ -90,7 +90,6 @@ dependencies = [
  "can-frame",
  "devices",
  "embassy-time",
- "validate",
 ]
 
 [[package]]
@@ -98,11 +97,9 @@ name = "can-bus-firmware"
 version = "0.1.0"
 dependencies = [
  "can-bus-core",
- "can-frame",
  "cortex-m",
  "cortex-m-rt",
  "defmt 1.2.0",
- "devices",
  "dm-mc02",
  "embassy-executor",
  "embassy-stm32",

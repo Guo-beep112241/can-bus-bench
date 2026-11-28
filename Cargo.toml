@@ -14,7 +14,6 @@ can-bus-core = { path = "can-bus-core" }
 # there; see the README for the expected sibling checkout.
 can-frame = { path = "../../fleet-2027/fleet-2027/embedded-kit/can-frame" }
 devices = { path = "../../fleet-2027/fleet-2027/embedded-kit/devices" }
-validate = { path = "../../fleet-2027/fleet-2027/embedded-kit/validate" }
 embassy-time = { version = "0.5" }
 
 [profile.dev]

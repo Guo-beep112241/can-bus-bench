@@ -567,7 +567,6 @@ dependencies = [
  "can-frame",
  "devices",
  "embassy-time",
- "validate",
 ]
 
 [[package]]
@@ -576,7 +575,6 @@ version = "0.1.0"
 dependencies = [
  "can-bus-core",
  "eframe",
- "egui",
  "egui_plot",
  "serde",
  "serde_json",

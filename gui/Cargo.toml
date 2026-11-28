@@ -8,7 +8,6 @@ publish.workspace = true
 [dependencies]
 can-bus-core.workspace = true
 eframe = "0.37"
-egui = "0.37"
 egui_plot = "0.38"
 serialport = "4.10"
 serde = { version = "1", features = ["derive"] }
