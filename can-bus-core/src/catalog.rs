@@ -129,7 +129,6 @@ const LK_MS_MODES: &[ControlMode] = &[
     ControlMode::SingleTurnLimited,
     ControlMode::Incremental,
     ControlMode::IncrementalLimited,
-    ControlMode::BroadcastTorque,
 ];
 const CUSTOM_MODES: &[ControlMode] = &[ControlMode::Custom];
 
