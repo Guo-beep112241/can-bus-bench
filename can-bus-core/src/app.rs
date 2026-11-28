@@ -115,8 +115,10 @@ pub struct App {
     last_any_fresh_us: u64,
     last_idle_zero_us: u64,
     zero_until_us: u64,
-    pending_enable: bool,
-    pending_disable: bool,
+    enable_deadline_us: u64,
+    last_enable_us: u64,
+    disable_deadline_us: u64,
+    last_disable_us: u64,
     telemetry_drop: u32,
     total_expected: u64,
     total_received: u64,
@@ -137,8 +139,10 @@ impl App {
             last_any_fresh_us: 0,
             last_idle_zero_us: 0,
             zero_until_us: now_us + Duration::from_millis(BOOT_ZERO_MS).as_micros(),
-            pending_enable: false,
-            pending_disable: false,
+            enable_deadline_us: 0,
+            last_enable_us: 0,
+            disable_deadline_us: 0,
+            last_disable_us: 0,
             telemetry_drop: 0,
             total_expected: 0,
             total_received: 0,
@@ -234,8 +238,8 @@ impl App {
         }
         self.count = 0;
         self.running = false;
-        self.pending_enable = false;
-        self.pending_disable = false;
+        self.enable_deadline_us = 0;
+        self.disable_deadline_us = 0;
         self.config_version = self.config_version.wrapping_add(1);
     }
 
@@ -346,7 +350,9 @@ impl App {
             return Err(StartError::MissingFeedback);
         }
         self.running = true;
-        self.pending_enable = true;
+        self.enable_deadline_us = now_us + 1_000_000;
+        self.last_enable_us = 0;
+        self.disable_deadline_us = 0;
         self.zero_until_us = now_us;
         self.last_command_us = now_us;
         self.last_any_fresh_us = now_us;
@@ -375,8 +381,9 @@ impl App {
 
     pub fn stop(&mut self, now_us: u64) {
         self.running = false;
-        self.pending_disable = true;
-        self.pending_enable = false;
+        self.enable_deadline_us = 0;
+        self.disable_deadline_us = now_us + 500_000;
+        self.last_disable_us = 0;
         self.zero_until_us = now_us + Duration::from_millis(STOP_ZERO_MS).as_micros();
         self.last_idle_zero_us = 0;
         self.last_command_us = now_us;
@@ -433,8 +440,12 @@ impl App {
         queue.clear();
         let dt_s = (dt_us as f32 / 1_000_000.0).clamp(0.0001, 0.01);
 
-        if self.pending_enable {
-            self.pending_enable = false;
+        // A start or stop frame can be dropped by the CAN queue, which holds only eight frames.
+        // Repeat the enable for a second and the disable for half a second, spaced so the queue
+        // drains between attempts.
+        if now_us < self.enable_deadline_us && now_us.saturating_sub(self.last_enable_us) >= 50_000
+        {
+            self.last_enable_us = now_us;
             for slot in self.slots[..self.count].iter_mut().flatten() {
                 if let Some(frame) = slot.driver.clear_error() {
                     queue.push(frame);
@@ -444,8 +455,11 @@ impl App {
                 }
             }
         }
-        if self.pending_disable {
-            self.pending_disable = false;
+        if !self.running
+            && now_us < self.disable_deadline_us
+            && now_us.saturating_sub(self.last_disable_us) >= 50_000
+        {
+            self.last_disable_us = now_us;
             for slot in self.slots[..self.count].iter_mut().flatten() {
                 if let Some(frame) = slot.driver.disable() {
                     queue.push(frame);
@@ -667,6 +681,7 @@ fn command_for(
     if feedback.is_none() {
         match kind {
             OutputKind::Position | OutputKind::Hybrid => return None,
+            OutputKind::Speed => return Some(Command::Speed(0.0)),
             OutputKind::Mit => {
                 return Some(Command::Mit {
                     position_rad: slot.ramp_rad,

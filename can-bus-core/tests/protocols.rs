@@ -267,3 +267,52 @@ fn m3508_reply(id: u16) -> Frame {
     data[6] = 40;
     Frame::from_array(0x200 + id, data)
 }
+
+#[test]
+fn a_speed_mode_motor_gets_zero_not_its_target_when_feedback_goes_missing() {
+    let mut app = App::new(0);
+    app.add_motor(SlotConfig::new(Model::LkMg4010, ControlMode::Speed, 1), 0)
+        .expect("an LK motor");
+    app.receive(&lk_reply(1, 0x9C, 100), 1_000);
+    app.start(2_000).expect("feedback arrived");
+    let mut queue = FrameQueue::new();
+    app.step(2_000, 1_000, &mut queue);
+    let mut queue = FrameQueue::new();
+    app.set_target(0, 300.0, 2_000);
+    app.step(30_000, 1_000, &mut queue);
+    let frame = queue
+        .as_slice()
+        .iter()
+        .find(|frame| frame.id() == 0x141)
+        .expect("the speed frame is still sent");
+    assert_eq!(frame.data()[0], 0xA2);
+    assert_eq!(&frame.data()[4..8], &0_i32.to_le_bytes());
+}
+
+#[test]
+fn a_position_mode_motor_gets_no_setpoint_when_feedback_goes_missing() {
+    let mut config = SlotConfig::new(Model::Dm4310, ControlMode::PositionVelocity, 1);
+    config.master_id = 2;
+    let mut app = App::new(0);
+    app.add_motor(config, 0).expect("a DAMIAO motor");
+    app.receive(&dm_reply(2), 1_000);
+    app.start(2_000).expect("feedback arrived");
+    let mut queue = FrameQueue::new();
+    app.step(2_000, 1_000, &mut queue);
+    let mut queue = FrameQueue::new();
+    app.set_target(0, 100.0, 2_000);
+    app.step(30_000, 1_000, &mut queue);
+    assert!(queue.as_slice().iter().all(|frame| frame.id() != 0x101));
+}
+
+fn lk_reply(id: u16, command: u8, speed_dps: i16) -> Frame {
+    let mut data = [0; 8];
+    data[0] = command;
+    data[1] = 30;
+    data[4..6].copy_from_slice(&speed_dps.to_le_bytes());
+    Frame::from_array(0x140 + id, data)
+}
+
+fn dm_reply(master_id: u16) -> Frame {
+    Frame::from_array(master_id, [0x11, 0x7F, 0xFF, 0x80, 0x08, 0x00, 30, 30])
+}
