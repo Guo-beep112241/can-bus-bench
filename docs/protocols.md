@@ -97,6 +97,9 @@ Current scale:
 The GUI's per-motor output limit defaults to 20% of the scale, capped at 4 A for MG/MF. Change it
 before running a large motor.
 
+MS motors do not offer broadcast torque: 0x280 carries open-loop voltage on an MS, not a torque
+current, so the catalogue uses 0xA0 open loop instead.
+
 ## Custom
 
 A user-defined motor is one command value and up to four feedback fields. See

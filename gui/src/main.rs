@@ -752,7 +752,7 @@ impl GuiApp {
                 .spacing([5.0, 2.0])
                 .show(ui, |ui| {
                     for heading in [
-                        "#", "Model", "Target", "Actual", "Error", "I", "T", "C", "Age", "Loss",
+                        "#", "Model", "Target", "Actual", "Error", "I", "C", "Age", "Loss", "Acc",
                     ] {
                         ui.label(RichText::new(heading).strong().size(10.0));
                     }
@@ -767,7 +767,6 @@ impl GuiApp {
                         let error = motor.target - motor.actual;
                         ui.label(text(format!("{error:+.1}")));
                         ui.label(text(format!("{:.2}", motor.current)));
-                        ui.label(text(format!("{:.2}", motor.torque)));
                         ui.label(text(format!("{}", motor.temp)));
                         let age = if sample.running && motor.age != u16::MAX {
                             format!("{}", motor.age)
@@ -786,6 +785,7 @@ impl GuiApp {
                         } else {
                             Color32::from_rgb(203, 213, 225)
                         }));
+                        ui.label(text(format!("{:.0} %", motor.accuracy as f32 / 10.0)));
                         ui.end_row();
                     }
                 });

@@ -22,7 +22,7 @@ CDC port. Changing the mix of models, IDs or control modes does not require a re
 | DJI | GM6020 | current, voltage |
 | DJI | M3508 + C620, M2006 + C610 | current |
 | DAMIAO | J4310, J4310P, J4340, J4340P, J6248P, J8009, J8009P | MIT, position-velocity, velocity, force-position, one-to-four current (experimental) |
-| LingKong | MG4005, MG4010, MG5010, MG6010, MG8016, MG10015, MF9015, MF9025, MS9015, MS9025 | torque, speed, multi-turn position, speed-limited multi-turn, single-turn, incremental, MS open loop, broadcast torque |
+| LingKong | MG4005, MG4010, MG5010, MG6010, MG8016, MG10015, MF9015, MF9025, MS9015, MS9025 | torque, speed, multi-turn position, speed-limited multi-turn, single-turn, incremental, MS open loop, MG/MF broadcast torque |
 | Custom | a user-defined protocol | one command value, up to four feedback fields |
 
 Frame layouts, scales and the points where the code departs from a manual are in
