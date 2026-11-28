@@ -280,6 +280,12 @@ impl GuiApp {
             self.log(format!("configuration rejected: {error}"));
             return;
         }
+        if self.config_dirty {
+            self.apply_config(true);
+            if self.config_dirty {
+                return;
+            }
+        }
         self.send_runtime();
         self.send("START");
     }
@@ -726,7 +732,8 @@ impl GuiApp {
                         .get(index)
                         .map(|entry| format!("m{} {}", index + 1, entry.model.info().key))
                         .unwrap_or_else(|| format!("m{}", index + 1));
-                    let points: Vec<[f64; 2]> = series.iter().copied().collect();
+                    let stride = (series.len() / 1_000).max(1);
+                    let points: Vec<[f64; 2]> = series.iter().step_by(stride).copied().collect();
                     plot_ui.line(
                         Line::new(name, points)
                             .color(COLORS[index % COLORS.len()])
@@ -734,7 +741,14 @@ impl GuiApp {
                     );
                 }
                 if self.history.target.len() > 1 {
-                    let points: Vec<[f64; 2]> = self.history.target.iter().copied().collect();
+                    let stride = (self.history.target.len() / 1_000).max(1);
+                    let points: Vec<[f64; 2]> = self
+                        .history
+                        .target
+                        .iter()
+                        .step_by(stride)
+                        .copied()
+                        .collect();
                     plot_ui.line(
                         Line::new("target", points)
                             .color(Color32::from_rgb(148, 163, 184))
