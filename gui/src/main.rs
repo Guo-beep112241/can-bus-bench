@@ -749,17 +749,17 @@ impl GuiApp {
             egui::Grid::new("motor_table")
                 .num_columns(10)
                 .striped(true)
-                .spacing([7.0, 2.0])
+                .spacing([5.0, 2.0])
                 .show(ui, |ui| {
                     for heading in [
                         "#", "Model", "Target", "Actual", "Error", "I", "T", "C", "Age", "Loss",
                     ] {
-                        ui.strong(heading);
+                        ui.label(RichText::new(heading).strong().size(10.0));
                     }
                     ui.end_row();
                     for (index, entry) in self.motors.iter().enumerate() {
                         let motor = sample.motors.get(index).copied().unwrap_or_default();
-                        let text = |value: String| RichText::new(value).monospace().size(11.0);
+                        let text = |value: String| RichText::new(value).monospace().size(10.0);
                         ui.label(text(format!("{}", index + 1)));
                         ui.label(text(entry.model.info().key.to_string()));
                         ui.label(text(format!("{:.1}", motor.target)));
@@ -1188,7 +1188,7 @@ impl eframe::App for GuiApp {
             });
         egui::Panel::right("live_motors")
             .resizable(true)
-            .default_size(600.0)
+            .default_size(640.0)
             .show(ui, |ui| self.table_ui(ui));
         egui::CentralPanel::no_frame().show(ui, |ui| {
             self.metrics_ui(ui);
