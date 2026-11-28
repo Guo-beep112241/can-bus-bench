@@ -664,6 +664,21 @@ fn command_for(
 ) -> Option<Command> {
     let target_rpm = slot.target_rpm;
     let limit = slot.config.effective_limit();
+    if feedback.is_none() {
+        match kind {
+            OutputKind::Position | OutputKind::Hybrid => return None,
+            OutputKind::Mit => {
+                return Some(Command::Mit {
+                    position_rad: slot.ramp_rad,
+                    velocity_rad_s: 0.0,
+                    kp: 0.0,
+                    kd: 0.0,
+                    torque_nm: 0.0,
+                });
+            }
+            _ => {}
+        }
+    }
     let actuator = if matches!(
         kind,
         OutputKind::Current
