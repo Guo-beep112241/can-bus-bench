@@ -241,7 +241,7 @@ impl Driver {
     /// Clears a latched fault before `enable`, where the protocol has such a frame.
     pub fn clear_error(&self) -> Option<Frame> {
         match self {
-            Self::Dm(motor) => Some(motor.clear_error()),
+            Self::Dm(motor) => motor.clear_error(),
             Self::Lk(motor) => Some(motor.clear_error()),
             _ => None,
         }
@@ -249,7 +249,7 @@ impl Driver {
 
     pub fn enable(&self) -> Option<Frame> {
         match self {
-            Self::Dm(motor) => Some(motor.enable()),
+            Self::Dm(motor) => motor.enable(),
             Self::Lk(motor) => Some(motor.enable()),
             Self::Custom(motor) => motor.enable(),
             _ => None,
@@ -258,7 +258,7 @@ impl Driver {
 
     pub fn disable(&self) -> Option<Frame> {
         match self {
-            Self::Dm(motor) => Some(motor.disable()),
+            Self::Dm(motor) => motor.disable(),
             Self::Lk(motor) => Some(motor.disable()),
             Self::Custom(motor) => motor.disable(),
             _ => None,

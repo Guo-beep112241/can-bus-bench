@@ -22,7 +22,7 @@ pub mod slots;
 pub mod stats;
 pub mod telemetry;
 
-pub use app::{App, FrameQueue, MAX_MOTORS};
+pub use app::{App, FrameQueue, MAX_MOTORS, StartError};
 pub use catalog::Command;
 pub use catalog::{ControlMode, Family, Model, ModelInfo, OutputKind};
 pub use pid::{Gains, SpeedPid};

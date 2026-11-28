@@ -174,6 +174,16 @@ impl App {
             return Err(ConfigError::UnsupportedMode);
         };
         let uses = driver.uses();
+        for (index, used) in uses.as_slice().iter().enumerate() {
+            if uses.as_slice()[index + 1..]
+                .iter()
+                .any(|other| crate::protocol::same_use(*used, *other))
+            {
+                return Err(ConfigError::Conflict {
+                    id: crate::protocol::use_id(*used),
+                });
+            }
+        }
         for slot in self.slots[..self.count].iter().flatten() {
             for existing in slot.driver.uses().as_slice() {
                 for used in uses.as_slice() {
@@ -517,21 +527,18 @@ impl App {
                 OutputKind::Torque => Command::Torque(0.0),
                 OutputKind::Power => Command::Power(0.0),
                 OutputKind::Speed => Command::Speed(0.0),
-                OutputKind::Position => Command::Position {
-                    position_rad: slot.ramp_rad,
-                    velocity_rad_s: 0.0,
-                },
+                // A position command would drive to a setpoint. A stopped position-mode motor
+                // relies on its disable frame instead.
+                OutputKind::Position | OutputKind::Hybrid => continue,
                 OutputKind::Mit => Command::Mit {
-                    position_rad: slot.ramp_rad,
+                    position_rad: slot
+                        .driver
+                        .feedback(u64::MAX)
+                        .map_or(slot.ramp_rad, |feedback| feedback.position_rad),
                     velocity_rad_s: 0.0,
-                    kp: slot.config.mit_kp,
-                    kd: slot.config.mit_kd,
+                    kp: 0.0,
+                    kd: 0.0,
                     torque_nm: 0.0,
-                },
-                OutputKind::Hybrid => Command::Hybrid {
-                    position_rad: slot.ramp_rad,
-                    velocity_rad_s: 0.0,
-                    current_a: 0.0,
                 },
             };
             push_command(queue, &mut groups, slot.driver.command(command));

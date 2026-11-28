@@ -156,16 +156,16 @@ impl DmDriver {
         }
     }
 
-    pub fn enable(&self) -> Frame {
-        special(self.command_id(), 0xFC)
+    pub fn enable(&self) -> Option<Frame> {
+        (self.mode != ControlMode::DmMultiCurrent).then(|| special(self.command_id(), 0xFC))
     }
 
-    pub fn clear_error(&self) -> Frame {
-        special(self.command_id(), 0xFB)
+    pub fn clear_error(&self) -> Option<Frame> {
+        (self.mode != ControlMode::DmMultiCurrent).then(|| special(self.command_id(), 0xFB))
     }
 
-    pub fn disable(&self) -> Frame {
-        special(self.command_id(), 0xFD)
+    pub fn disable(&self) -> Option<Frame> {
+        (self.mode != ControlMode::DmMultiCurrent).then(|| special(self.command_id(), 0xFD))
     }
 
     pub fn uses(&self, uses: &mut Uses) {
