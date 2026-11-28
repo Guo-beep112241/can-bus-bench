@@ -1,6 +1,6 @@
 /target
 /firmware/target
-/gui/profiles/*.json
 /logs
+/profiles
 *.csv
 .DS_Store
