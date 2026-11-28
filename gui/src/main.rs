@@ -172,6 +172,9 @@ impl GuiApp {
                 self.log(format!("opened {}", self.port));
                 self.send("CAPS");
                 self.send("STATUS");
+                // A previous session may have left the board running; STOP first, then replace
+                // the motor list.
+                self.send("STOP");
                 self.apply_config(true);
             }
             Err(error) => {
