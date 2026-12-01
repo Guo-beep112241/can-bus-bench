@@ -2,7 +2,7 @@
 
 [English version](README.md) | 中文版
 
-本测试台用于测试同一路 CAN 总线上挂载多台电机时的实时总线负载。
+本测试台用于测试三路 CAN 总线（CAN1 经典 CAN，CAN2/CAN3 CAN FD）挂载多台电机时的实时总线负载。
 
 主控板为达妙科技（DAMIAO）设计的 DM-MC-02。
 
@@ -13,8 +13,8 @@
 - 固件：Rust + Embassy，`thumbv7em-none-eabihf`，STM32H723VGTx。
 - GUI：Rust + eframe/egui + serialport，Windows、Linux 和 macOS 共用一个二进制。
 - 主机连接：板载 USB-C 口，USB CDC ACM。
-- 总线：CAN1，经典 CAN，1 Mbit/s。
-- 数据：100 Hz 遥测（超过 16 台电机时 50 Hz），1 kHz 控制与计数，CSV 日志。
+- 总线：CAN1 经典 CAN 1 Mbit/s；CAN2/CAN3 CAN FD，1 Mbit/s 仲裁 + 5 Mbit/s 数据段。
+- 数据：每路 100 Hz 遥测（超过 16 台电机时 50 Hz），1 kHz 控制与计数，CSV 日志。
 
 
 
@@ -27,7 +27,12 @@
 | DAMIAO | J4310、J4310P、J4340、J4340P、J6248P、J8009、J8009P | MIT、位置-速度、速度、力-位置、一对四电流（实验性） |
 | LingKong | MG4005、MG4010、MG5010、MG6010、MG8016、MG10015、MF9015、MF9025、MS9015、MS9025 | 扭矩、速度、多圈位置、限速多圈、单圈、增量、MS 开环、MG/MF 广播扭矩 |
 
-**若使用的电机不在支持列表中，可查阅其 CAN 协议，并在“Custom CAN protocol”中配置。**
+CAN1 接受表内全部型号。CAN2/CAN3 是 CAN FD 总线，只提供已确认支持 FD 的 DAMIAO 型号：
+DM4310、DM4310P、DM4340、DM4340P、DM6248P、DM8009、DM8009P，模式为 MIT、位置-速度、速度、
+力-位置；一对四共享电流模式只在 CAN1 提供。DJI、LingKong 和自定义电机在本项目中仅支持经典
+CAN。DAMIAO 的 FD 应用层仍是 8 字节协议，帧本身使用真正的 FD 格式并开启速率切换。
+
+**若使用的电机不在支持列表中，可查阅其 CAN 协议，并在“Custom CAN protocol”中配置（仅 CAN1）。**
 
 各帧布局、缩放系数以及与手册不一致之处见 [docs/protocols.md](docs/protocols.md)。
 
@@ -108,10 +113,12 @@ cargo run --release -p can-bus-gui -- --demo    # 无需板子
 
 1. 通过 USB 或外部电源给板子上电，并把板载 USB-C 口连接到电脑。
 2. 在 GUI 中点击 `Refresh`，选择板子的 `usbmodem`/`ttyACM`/`COM` 端口，然后点击 `Connect`。
-   固件会返回 `CAPS` 和 `STATUS`，当前的电机列表会自动下发。
-3. 打开 `Motors...`。为每台电机选择 CAN ID、型号和控制模式；模式列表会按型号过滤。
-   `Apply config` 下发列表；测试运行期间会拒绝修改。
-4. 设置各电机的目标值，或使用 `Target all`。选择闭环或开环，然后点击 `START`。
+   在顶部 `Buses` 勾选要启用的总线。固件会返回 `CAPS` 和 `STATUS`，并自动下发已启用总线的
+   电机列表。
+3. 打开 `Motors...`，先选择总线标签页。为每台电机选择 CAN ID、型号和控制模式；CAN2/CAN3
+   只列出已确认的 DAMIAO FD 型号和模式。`Apply config` 下发列表；测试运行期间会拒绝修改。
+4. 设置各电机的目标值，或使用 `Target all`（作用于当前指标标签页的总线）。选择闭环或开环，
+   然后点击 `START`（启动全部已启用总线）。
 5. 观察 `Bus load`、`Session loss`、每台电机的 `Age`/`Loss`、TEC/REC 以及转速曲线。
    `STOP` 和 `ZERO` 会发送该模式对应的解除使能或零指令。
 6. 停止状态下，`Clear stats` 重置计数器。`Save`/`Load` 会在 `profiles/` 下保存和加载命名
@@ -133,16 +140,19 @@ cargo run --release -p can-bus-gui -- --demo    # 无需板子
 
 ## 限制
 
-- 固件支持 64 个电机槽位。但在 1 Mbit/s、1 kHz 的总线上，实际可挂载的电机数远低于此，
-  通常为 4 到 7 台，具体取决于回复频率；以 GUI 和负载数值为准。
-- 仅支持经典 CAN、单总线、1 Mbit/s，不使用 CAN FD。
+- CAN1 有 64 个电机槽位，CAN2/CAN3 各 32 个。1 Mbit/s 经典 CAN、1 kHz 下实际可挂载的电机数
+  远低于此，通常为 4 到 7 台；以 GUI 和负载数值为准。
+- CAN2/CAN3 使用 8 字节 DAMIAO FD 帧，1 Mbit/s 仲裁、5 Mbit/s 数据段。电机必须配置为相同数据
+  率的 CAN FD；配置成经典 CAN 的电机发送 FD 帧时会破坏总线。超过 8 字节的 FD 反馈不支持。
+- FD 模式使用达妙官方 8 字节布局；没有定义 64 字节应用层协议。DM4310P 依据达妙选型资料纳入，
+  但其说明书只承诺经典 CAN；在 FD 总线上使用前请确认该电机的固件版本。
 - GM6020 电压指令按 24 V 供电计算：±25000 对应 ±24 V。
 - DAMIAO MIT 的缩放必须与电机寄存器中的 PMAX/VMAX/TMAX 一致。GUI 下发的是型号默认值；
   如果寄存器被改过，需要逐台修改。
 - LingKong 的速度/位置指令是转子侧数值；驱动会按型号的减速比换算。回复的轴侧没有文档说明，
   团队固件按输出侧读取。
 - 自定义描述符只支持一个命令值；多字段命令需要写驱动。
-- 64 个槽位只是固件数组的大小，不代表 64 台电机都能跑在 1 kHz 总线上。
+- 64/32 个槽位只是固件数组的大小，不代表这些电机都能同时跑在 1 kHz 总线上。
 
 ## 验证
 

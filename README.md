@@ -3,7 +3,8 @@
 English version | [中文版](README.zh-CN.md)
 
 
-This bench is aim to test the realtime canbus load with multiple motors on one canbus.
+This bench tests the realtime CAN load with multiple motors across three buses: classic CAN on CAN1
+and CAN FD on CAN2/CAN3.
 
 The main controller is DM-MC-board02 designed by Damiao Technology.
 
@@ -18,8 +19,8 @@ the motors on its bus and shows the bus load, loss rate and speed curves live.
 - Firmware: Rust + Embassy, `thumbv7em-none-eabihf`, STM32H723VGTx.
 - GUI: Rust + eframe/egui + serialport, one binary for Windows, Linux and macOS.
 - Host link: the board's USB-C port, USB CDC ACM. 
-- Bus: CAN1, classic CAN, 1 Mbit/s.
-- Data: 100 Hz telemetry (50 Hz above 16 motors), 1 kHz control and counters, CSV log.
+- Buses: CAN1 classic at 1 Mbit/s; CAN2/CAN3 CAN FD at 1 Mbit/s nominal and 5 Mbit/s data.
+- Data: 100 Hz telemetry per bus (50 Hz above 16 motors), 1 kHz control and counters, CSV log.
 
 
 
@@ -34,7 +35,13 @@ the motors on its bus and shows the bus load, loss rate and speed curves live.
 | DAMIAO | J4310, J4310P, J4340, J4340P, J6248P, J8009, J8009P | MIT, position-velocity, velocity, force-position, one-to-four current (experimental) |
 | LingKong | MG4005, MG4010, MG5010, MG6010, MG8016, MG10015, MF9015, MF9025, MS9015, MS9025 | torque, speed, multi-turn position, speed-limited multi-turn, single-turn, incremental, MS open loop, MG/MF broadcast torque |
 
- **If the motor you used is not in the supported list, you may check its CAN protocol and set it in “Custom CAN protocol”.** 
+CAN1 accepts every model in the table. CAN2/CAN3 are CAN FD buses and only offer the confirmed
+DAMIAO FD models: DM4310, DM4310P, DM4340, DM4340P, DM6248P, DM8009 and DM8009P, with MIT,
+position-velocity, velocity and force-position; the shared one-to-four current mode stays on CAN1.
+DJI, LingKong and custom motors are classic-only here. DAMIAO's FD application layer is still the
+8-byte protocol; the frame is sent as a true FD frame with bit-rate switching.
+
+ **If the motor you used is not in the supported list, you may check its CAN protocol and set it in “Custom CAN protocol” (CAN1 only).** 
 
 
 The Frame layouts, scales and the points where the code departs from a manual are in
@@ -121,10 +128,13 @@ button.
 1. Power the board from USB or the external supply, and connect the board's USB-C port to the
    computer.
 2. In the GUI, press `Refresh`, choose the board's `usbmodem`/`ttyACM`/`COM` port, then `Connect`.
-   The firmware answers with `CAPS` and `STATUS`; the current motor list is sent automatically.
-3. Open `Motors...`. For each motor choose its CAN ID, model and control mode. The mode list is
-   filtered by the model. `Apply config` sends the list; it is refused while the test is running.
-4. Set each target, or use `Target all`. Choose closed loop or open loop, then `START`.
+   Tick the buses to enable in the top `Buses` row. The firmware answers with `CAPS` and `STATUS`;
+   the motor lists of the enabled buses are sent automatically.
+3. Open `Motors...` and choose the bus tab. For each motor choose its CAN ID, model and control
+   mode. CAN2/CAN3 only list the confirmed DAMIAO FD models and modes. `Apply config` sends the
+   lists; it is refused while the test is running.
+4. Set each target, or use `Target all` for the bus shown in the metrics tab. Choose closed loop or
+   open loop, then `START` (all enabled buses).
 5. Watch `Bus load`, `Session loss`, each motor's `Age`/`Loss`, TEC/REC and the speed plot. `STOP`
    and `ZERO` send the mode's disarm or zero command.
 6. `Clear stats` resets the counters while stopped. `Save`/`Load` keep a named JSON profile under
@@ -149,9 +159,14 @@ expressed by the descriptor.
 
 ## Limits
 
-- 64 motor slots in the firmware. The practical limit on a 1 Mbit/s bus at 1 kHz is much lower,
-  usually 4 to 7 motors depending on the reply rate; the GUI and the load figure show the truth.
-- Classic CAN only, one bus, 1 Mbit/s. CAN FD is not used.
+- CAN1 has 64 motor slots; CAN2 and CAN3 have 32 each. The practical limit on a 1 Mbit/s classic
+  bus at 1 kHz is much lower, usually 4 to 7 motors; the GUI and load figure show the truth.
+- CAN2/CAN3 use 8-byte DAMIAO FD frames with 1 Mbit/s arbitration and 5 Mbit/s data. The motors
+  must be configured for CAN FD at the same data rate; a classic-configured motor will corrupt FD
+  frames. Feedback longer than eight bytes is not supported.
+- FD mode selection uses the official DAMIAO 8-byte layouts; no 64-byte application protocol is
+  defined. DM4310P is included from the vendor selection material, but its manual only promises
+  classic CAN, so verify that unit's firmware before using it on an FD bus.
 - GM6020 voltage commands assume a 24 V supply: ±25000 maps to ±24 V.
 - DAMIAO MIT scaling must match PMAX/VMAX/TMAX in the motor's registers. The GUI sends the model
   defaults; edit them per motor if the registers were changed.

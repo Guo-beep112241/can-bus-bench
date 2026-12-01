@@ -110,21 +110,29 @@ in `can-bus-core/src/protocol`, not a descriptor.
 ## USB protocol
 
 Commands are ASCII lines, one per `\n`; the firmware ignores case. Replies start with `$R,` and
-notices with `#`.
+notices with `#`. A command may start with `CAN1`, `CAN2` or `CAN3`; without a prefix it addresses
+CAN1. Slot indices are per bus and zero based.
 
 | Command | Meaning |
 |---|---|
-| `CAPS` | `$R,caps,<protocol>,<max motors>` |
-| `STATUS` | `$R,status,<count>,<running>,<config version>` |
-| `CFG CLEAR` | empty the motor list; refused while running |
-| `CFG ADD <model> <mode> <can_id> <master_id> <limit> <kp> <ki> <kd> <p_max> <v_max> <t_max> [hex]` | append one motor; refused while running |
-| `CFG END` | `$R,cfg,<config version>,<count>` |
-| `TARGET [slot] <rpm>` | one slot, or every slot without a slot |
-| `OPEN ALL\|slot <value>` | open-loop output |
-| `LOOP CLOSED\|OPEN <value>` | loop state; `OPEN` resets every slot's open value first |
-| `PID <slot> <kp> <ki> <kd>` | replace one speed loop's gains |
-| `MIT <slot> <kp> <kd>` | MIT position/damping gains |
-| `START` `STOP` `ZERO` `CLEAR` `PING` `HELP` | test control |
+| `CAPS` | `$R,caps,2,3,1,CLASSIC,64,2,FD,32,3,FD,32` |
+| `STATUS` | one line per bus, or one bus with a `CANn` prefix |
+| `BUS <n\|CANn\|ALL> ON\|OFF` | enable or disable a bus; no argument queries all |
+| `[CANn] CFG CLEAR` | empty that bus's motor list; refused while running |
+| `[CANn] CFG ADD <model> <mode> <can_id> <master_id> <limit> <kp> <ki> <kd> <p_max> <v_max> <t_max> [hex]` | append one motor; refused while running |
+| `[CANn] CFG END` | `$R,cfg,<bus>,<config version>,<count>` |
+| `[CANn] TARGET [slot] <rpm>` | one slot, or every slot without a slot |
+| `[CANn] OPEN ALL\|slot <value>` | open-loop output |
+| `[CANn] LOOP CLOSED\|OPEN <value>` | loop state; `OPEN` resets every slot's open value first |
+| `[CANn] PID <slot> <kp> <ki> <kd>` | replace one speed loop's gains |
+| `[CANn] MIT <slot> <kp> <kd>` | MIT position/damping gains |
+| `START` `STOP` `ZERO` `CLEAR` | test control over every enabled bus |
+| `PING` `HELP` | liveness and help |
+
+CAN2/CAN3 accept only the DAMIAO DM4310, DM4310P, DM4340, DM4340P, DM6248P, DM8009 and DM8009P in
+MIT, position-velocity, velocity and force-position; DJI, LingKong, custom and the shared one-to-four
+current mode are classic-CAN only. Disabling a running bus sends its disable frames for 500 ms
+before it stops being serviced.
 
 `CFG ADD` for a custom motor appends its 86-byte descriptor as hex; see
 [custom-protocol.md](custom-protocol.md).
@@ -164,5 +172,6 @@ slot order. A parser may also accept the older 24-field form and treat it as CAN
 - Expected feedback is one reply per control tick. A DJI motor replies unasked; a DAMIAO or
   LingKong motor replies to each command. The firmware counts expected replies per slot while
   running.
-- Bus load uses `(tx_ok + rx) * 120 bit / window / 1 Mbit/s`. 120 bits is a conservative classic
-  8-byte frame including stuffing and the inter-frame space.
+- Bus load uses `(tx_ok + rx) * frame_bits / window / 1 Mbit/s`. A classic 8-byte frame uses a
+  conservative 120 bits including stuffing and the inter-frame space; an 8-byte FD frame with
+  bit-rate switching uses a conservative 60 nominal-bit equivalent.

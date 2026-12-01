@@ -69,5 +69,6 @@ it by hand.
 
 - One command value per frame.
 - Command and feedback are classic CAN standard frames, 1 to 8 bytes.
+- Custom motors are offered on CAN1 only; the CAN2/CAN3 FD buses use the confirmed DAMIAO models.
 - The descriptor runs on the board; there is no heap and no script interpretation.
 - An ID that collides with another configured motor is rejected by the slot table.

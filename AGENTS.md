@@ -6,13 +6,14 @@ Human-facing documentation is in [README.md](README.md), [README.zh-CN.md](READM
 
 ## What this repository is
 
-A CAN bus bench for RoboMaster motors: a DM-MC-02 (STM32H723VGTx) firmware that drives a 1 Mbit/s
-classic-CAN bus, and a cross-platform Rust GUI that configures the bus and displays telemetry.
+A CAN bus bench for RoboMaster motors: a DM-MC-02 (STM32H723VGTx) firmware that drives CAN1 as
+classic CAN at 1 Mbit/s and CAN2/CAN3 as CAN FD at 1/5 Mbit/s, and a cross-platform Rust GUI that
+configures the buses and displays telemetry.
 
 | Path | Crate / contents | Builds on |
 |---|---|---|
 | `can-bus-core/` | `can-bus-core` — all motor protocols, slot table, PID, statistics, telemetry | Host and MCU |
-| `firmware/` | `can-bus-firmware` — USB CDC, CAN1, 1 kHz loop | `thumbv7em-none-eabihf` only |
+| `firmware/` | `can-bus-firmware` — USB CDC, three CAN buses, 1 kHz loop | `thumbv7em-none-eabihf` only |
 | `gui/` | `can-bus-gui` — eframe/egui serial console | Host |
 | `docs/` | Protocol tables, custom descriptor, wiring | — |
 | `vendor/` | Unmodified crates from fleet-2027 | Read-only |
@@ -129,9 +130,12 @@ Before reporting a change complete, run the checks that cover the code you touch
 - **Hardware disclaimer:** firmware commits end with `Not run on hardware.` until an actual bench run
   replaces that statement. The repo currently has no record of firmware running on hardware.
 - **Do not commit** `target/`, `firmware/target/`, `logs/`, `profiles/`, or `*.csv`.
-- **Generated/known limits:** 64 motor slots is a firmware array; the practical 1 Mbit/s, 1 kHz
-  limit is about 4–7 motors. Do not present 64 as a supported simultaneous count.
-- CAN FD is not used; the bus is one classic-CAN bus at 1 Mbit/s.
+- **Generated/known limits:** CAN1 holds 64 slots and each FD bus 32; the practical 1 Mbit/s,
+  1 kHz limit is about 4–7 motors. Do not present the slot count as a supported simultaneous count.
+- CAN1 is classic 1 Mbit/s. CAN2/CAN3 are CAN FD at 1 Mbit/s nominal and 5 Mbit/s data; FD buses
+  carry the 8-byte DAMIAO protocol in true FD frames, with no 64-byte application protocol. Only the
+  confirmed DAMIAO FD models may be configured there; DJI, LingKong and custom motors stay on CAN1.
+- FD devices must all use the same data rate. A classic-configured motor on an FD bus corrupts it.
 
 ## Where to look first
 

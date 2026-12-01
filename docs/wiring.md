@@ -1,7 +1,8 @@
 # Wiring
 
-The board is the DM-MC-Board02 (STM32H723VGT6). The firmware opens **CAN1 only**, at 1 Mbit/s, and
-uses the on-board USB-C port for commands and telemetry. No USB-CAN or USB-TTL adapter is involved.
+The board is the DM-MC-Board02 (STM32H723VGT6). The firmware opens CAN1 as classic CAN at 1 Mbit/s
+and CAN2/CAN3 as CAN FD at 1 Mbit/s nominal and 5 Mbit/s data, and uses the on-board USB-C port for
+commands and telemetry. No USB-CAN or USB-TTL adapter is involved.
 
 ## CAN1
 
@@ -20,7 +21,15 @@ Take only GND, CAN_L and CAN_H from P7. Feed the motors from an external supply.
 - Every node shares ground.
 - 120 Ω at both ends of the bus. Turn the last motor's termination switch on; leave the others off.
 - Do not fit 120 Ω on every motor.
-- CAN2 (P8) and CAN3 (extension) are not used by this firmware.
+
+## CAN2 and CAN3
+
+CAN2 is P8 and CAN3 is the extension header. Both are CAN FD buses, with the same 120 Ω rules and
+shared ground as CAN1. The firmware configures 1 Mbit/s arbitration and 5 Mbit/s data with
+bit-rate switching; every FD device on the bus must use the same data rate. A classic-only device
+must not share an FD bus. The FD application layer is the DAMIAO 8-byte protocol, so the wiring and
+motor configuration matter more than the payload: check the transceiver, termination and the motor's
+configured CAN FD data rate before applying power.
 
 ## USB-C
 
