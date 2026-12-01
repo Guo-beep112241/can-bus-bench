@@ -45,8 +45,6 @@ can-bus-test/
 └── .github/workflows/  主机与固件检查、发布产物
 ```
 
-`can-bus-core` 是唯一构建或解析电机帧的地方。固件和 GUI 都使用它的协议目录，两边的代码里
-都没有协议表的副本。
 
 ## 环境要求
 
@@ -102,6 +100,9 @@ cargo run --release -p can-bus-gui -- --demo    # 无需板子
 ```
 
 `--demo` 会生成模拟遥测，便于在没有硬件时检查界面。
+
+右上角的 Theme 选择器默认跟随系统外观，可切换 System / Dark / Light；底部的 Board messages
+日志面板可用 Collapse / Expand 按钮收起或展开。
 
 ## 使用
 

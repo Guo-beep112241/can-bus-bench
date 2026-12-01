@@ -3,10 +3,11 @@
 
 mod model;
 mod serial;
+mod theme;
 
 use can_bus_core::catalog::{ControlMode, Family, Model};
 use can_bus_core::protocol::custom::{CustomSpec, Endian, FieldKind, FieldType, Quantity};
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use egui_plot::{Legend, Line, LineStyle, Plot};
 use model::{
     CsvLog, History, MotorEntry, MotorSample, Profile, Sample, bytes_hex, endian_label,
@@ -16,19 +17,6 @@ use serial::{LinkEvent, SerialLink, list_ports};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-
-const COLORS: [Color32; 10] = [
-    Color32::from_rgb(230, 25, 75),
-    Color32::from_rgb(60, 180, 75),
-    Color32::from_rgb(67, 99, 216),
-    Color32::from_rgb(245, 130, 49),
-    Color32::from_rgb(145, 30, 180),
-    Color32::from_rgb(0, 128, 128),
-    Color32::from_rgb(154, 99, 36),
-    Color32::from_rgb(0, 170, 200),
-    Color32::from_rgb(240, 50, 230),
-    Color32::from_rgb(128, 128, 0),
-];
 
 #[derive(Clone)]
 struct CustomEditor {
@@ -44,6 +32,8 @@ struct GuiApp {
     port: String,
     link: Option<SerialLink>,
     status: String,
+    theme: egui::ThemePreference,
+    log_open: bool,
     logs: VecDeque<String>,
     motors: Vec<MotorEntry>,
     selected: Option<usize>,
@@ -68,14 +58,7 @@ struct GuiApp {
 
 impl GuiApp {
     fn new(cc: &eframe::CreationContext<'_>, demo: bool, setup: bool) -> Self {
-        let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = Color32::from_rgb(13, 17, 23);
-        visuals.window_fill = Color32::from_rgb(17, 20, 24);
-        visuals.extreme_bg_color = Color32::from_rgb(10, 12, 16);
-        visuals.faint_bg_color = Color32::from_rgb(22, 26, 32);
-        visuals.code_bg_color = Color32::from_rgb(22, 26, 32);
-        visuals.hyperlink_color = Color32::from_rgb(96, 165, 250);
-        cc.egui_ctx.set_visuals(visuals);
+        theme::install(&cc.egui_ctx);
 
         let ports = list_ports();
         let port = preferred_port(&ports);
@@ -88,6 +71,8 @@ impl GuiApp {
             } else {
                 "disconnected".into()
             },
+            theme: egui::ThemePreference::System,
+            log_open: true,
             logs: VecDeque::new(),
             motors: Vec::new(),
             selected: None,
@@ -511,300 +496,331 @@ impl GuiApp {
     }
 
     fn connection_ui(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label("Port");
-            let previous = self.port.clone();
-            egui::ComboBox::from_id_salt("port")
-                .selected_text(if self.port.is_empty() {
-                    "no port"
-                } else {
-                    &self.port
-                })
-                .width(260.0)
-                .show_ui(ui, |ui| {
-                    for port in &self.ports {
-                        ui.selectable_value(&mut self.port, port.clone(), port);
-                    }
+        theme::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                theme::title_label(ui, "USB CDC connection");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    theme::theme_selector(ui, &mut self.theme);
                 });
-            if previous != self.port {
-                self.log(format!("port {}", self.port));
-            }
-            if ui.button("Refresh").clicked() {
-                self.refresh_ports();
-            }
-            let label = if self.link.is_some() {
-                "Disconnect"
-            } else {
-                "Connect"
-            };
-            if ui.button(label).clicked() {
-                self.toggle_connection();
-            }
-            let color = if self.link.is_some() {
-                Color32::from_rgb(74, 222, 128)
-            } else {
-                Color32::from_rgb(148, 163, 184)
-            };
-            ui.colored_label(color, &self.status);
-            if self.demo {
-                ui.colored_label(Color32::from_rgb(250, 204, 21), "DEMO");
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            });
+            ui.add_space(6.0);
+            let palette = theme::Palette::of(ui.visuals());
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Port");
+                let previous = self.port.clone();
+                egui::ComboBox::from_id_salt("port")
+                    .selected_text(if self.port.is_empty() {
+                        "no port"
+                    } else {
+                        &self.port
+                    })
+                    .width(260.0)
+                    .show_ui(ui, |ui| {
+                        for port in &self.ports {
+                            ui.selectable_value(&mut self.port, port.clone(), port);
+                        }
+                    });
+                if previous != self.port {
+                    self.log(format!("port {}", self.port));
+                }
+                if ui.button("Refresh").clicked() {
+                    self.refresh_ports();
+                }
+                let label = if self.link.is_some() {
+                    "Disconnect"
+                } else {
+                    "Connect"
+                };
+                if ui.button(label).clicked() {
+                    self.toggle_connection();
+                }
+                let color = if self.link.is_some() {
+                    palette.success
+                } else {
+                    palette.muted_text
+                };
+                ui.colored_label(color, &self.status);
+                if self.demo {
+                    ui.colored_label(palette.warning, "DEMO");
+                }
                 ui.label(
-                    RichText::new("No USB-CAN adapter: the board's USB-C port is the link.")
-                        .color(Color32::from_rgb(107, 114, 128)),
+                    RichText::new("The board's USB-C port is the link.").color(palette.muted_text),
                 );
             });
         });
     }
 
     fn controls_ui(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            let mut closed = self.closed_loop;
-            if ui.checkbox(&mut closed, "Closed loop").changed() {
-                self.closed_loop = closed;
-                if self.closed_loop {
-                    self.send("LOOP CLOSED");
-                } else {
-                    self.send(&format!("LOOP OPEN {:.3}", self.open_all));
+        theme::section(ui, "Test control", |ui| {
+            let palette = theme::Palette::of(ui.visuals());
+            ui.horizontal_wrapped(|ui| {
+                let mut closed = self.closed_loop;
+                if ui.checkbox(&mut closed, "Closed loop").changed() {
+                    self.closed_loop = closed;
+                    if self.closed_loop {
+                        self.send("LOOP CLOSED");
+                    } else {
+                        self.send(&format!("LOOP OPEN {:.3}", self.open_all));
+                    }
                 }
-            }
-            ui.label("Target all");
-            ui.add(
-                egui::DragValue::new(&mut self.target_all)
-                    .speed(1.0)
-                    .range(-2000.0..=2000.0),
-            );
-            ui.label("rpm");
-            ui.label("Open all");
-            ui.add(
-                egui::DragValue::new(&mut self.open_all)
-                    .speed(0.01)
-                    .range(-30.0..=30.0),
-            );
-            if ui.button("Apply to all").clicked() {
-                for entry in &mut self.motors {
-                    entry.target = self.target_all;
-                    entry.open = self.open_all;
-                }
-                let lines: Vec<String> = self
-                    .motors
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(index, entry)| {
-                        [
-                            format!("TARGET {index} {:.1}", entry.target),
-                            format!("OPEN {index} {:.3}", entry.open),
-                        ]
-                    })
-                    .collect();
-                for line in lines {
-                    self.send(&line);
-                }
-            }
-            ui.separator();
-            if ui.button("START").clicked() {
-                self.start();
-            }
-            if ui.button("STOP").clicked() {
-                self.stop();
-            }
-            if ui.button("ZERO").clicked() {
-                self.zero();
-            }
-            if ui.button("Clear stats").clicked() {
-                self.clear_stats();
-            }
-            if ui.button("Motors...").clicked() {
-                self.show_motors = true;
-            }
-            if self.config_dirty {
-                ui.colored_label(
-                    Color32::from_rgb(251, 191, 36),
-                    "motor list changed; open Motors and Apply",
+                ui.label("Target all");
+                ui.add(
+                    egui::DragValue::new(&mut self.target_all)
+                        .speed(1.0)
+                        .range(-2000.0..=2000.0),
                 );
-            }
+                ui.label("rpm");
+                ui.label("Open all");
+                ui.add(
+                    egui::DragValue::new(&mut self.open_all)
+                        .speed(0.01)
+                        .range(-30.0..=30.0),
+                );
+                if ui.button("Apply to all").clicked() {
+                    for entry in &mut self.motors {
+                        entry.target = self.target_all;
+                        entry.open = self.open_all;
+                    }
+                    let lines: Vec<String> = self
+                        .motors
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(index, entry)| {
+                            [
+                                format!("TARGET {index} {:.1}", entry.target),
+                                format!("OPEN {index} {:.3}", entry.open),
+                            ]
+                        })
+                        .collect();
+                    for line in lines {
+                        self.send(&line);
+                    }
+                }
+                ui.separator();
+                if ui.button("START").clicked() {
+                    self.start();
+                }
+                if ui.button("STOP").clicked() {
+                    self.stop();
+                }
+                if ui.button("ZERO").clicked() {
+                    self.zero();
+                }
+                if ui.button("Clear stats").clicked() {
+                    self.clear_stats();
+                }
+                if ui.button("Motors...").clicked() {
+                    self.show_motors = true;
+                }
+                if self.config_dirty {
+                    ui.colored_label(palette.warning, "motor list changed; open Motors and Apply");
+                }
+            });
         });
     }
 
     fn metrics_ui(&mut self, ui: &mut egui::Ui) {
-        let sample = self.latest.clone().unwrap_or_default();
-        let heard = if sample.running {
-            let period = if sample.count > 16 { 20 } else { 10 };
-            sample.rx / period
-        } else {
-            0
-        };
-        let values = [
-            ("Bus load", format!("{:.1} %", sample.load as f32 / 10.0)),
-            (
-                "Attempted",
-                format!("{:.1} %", sample.attempt as f32 / 10.0),
-            ),
-            ("TX reject", sample.tx_fail.to_string()),
-            (
-                "Session loss",
-                format!("{:.3} %", sample.total_loss as f32 / 10.0),
-            ),
-            ("RX budget", sample.budget.to_string()),
-            ("Max period", format!("{} us", sample.dt_max_us)),
-            ("Max work", format!("{} us", sample.work_max_us)),
-            ("Overruns", sample.overruns.to_string()),
-            ("Telemetry drops", sample.telemetry_drop.to_string()),
-            ("Lost frames", sample.total_lost.to_string()),
-            ("Expected", sample.total_expected.to_string()),
-            ("TEC", sample.tec.to_string()),
-            ("REC", sample.rec.to_string()),
-            ("LEC", sample.lec.to_string()),
-            (
-                "Bus off",
-                if sample.bus_off { "YES" } else { "no" }.to_string(),
-            ),
-            (
-                "Error passive",
-                if sample.error_passive { "YES" } else { "no" }.to_string(),
-            ),
-            (
-                "Error warning",
-                if sample.error_warning { "YES" } else { "no" }.to_string(),
-            ),
-            ("RX frames/window", sample.rx.to_string()),
-            ("Motors heard", heard.to_string()),
-            ("Configured", sample.count.to_string()),
-            (
-                "Running",
-                if sample.running { "yes" } else { "no" }.to_string(),
-            ),
-            (
-                "Loop",
-                if self.closed_loop { "CLOSED" } else { "OPEN" }.to_string(),
-            ),
-            ("Config", format!("v{}", sample.config_version)),
-            (
-                "Open all",
-                format!(
-                    "{:.2} {}",
-                    self.open_all,
-                    if self.closed_loop { "" } else { "output" }
+        theme::section(ui, "Live metrics", |ui| {
+            let sample = self.latest.clone().unwrap_or_default();
+            let heard = if sample.running {
+                let period = if sample.count > 16 { 20 } else { 10 };
+                sample.rx / period
+            } else {
+                0
+            };
+            let values = [
+                ("Bus load", format!("{:.1} %", sample.load as f32 / 10.0)),
+                (
+                    "Attempted",
+                    format!("{:.1} %", sample.attempt as f32 / 10.0),
                 ),
-            ),
-        ];
-        egui::Grid::new("metrics")
-            .num_columns(4)
-            .spacing([18.0, 4.0])
-            .show(ui, |ui| {
-                for (index, (label, value)) in values.iter().enumerate() {
-                    ui.label(RichText::new(*label).size(11.0));
-                    let color = if (*label == "Bus off" || *label == "Error passive")
-                        && value.starts_with("YES")
-                    {
-                        Color32::from_rgb(248, 113, 113)
-                    } else {
-                        Color32::from_rgb(243, 244, 246)
-                    };
-                    ui.label(RichText::new(value).monospace().size(11.0).color(color));
-                    if index % 4 == 3 {
+                ("TX reject", sample.tx_fail.to_string()),
+                (
+                    "Session loss",
+                    format!("{:.3} %", sample.total_loss as f32 / 10.0),
+                ),
+                ("RX budget", sample.budget.to_string()),
+                ("Max period", format!("{} us", sample.dt_max_us)),
+                ("Max work", format!("{} us", sample.work_max_us)),
+                ("Overruns", sample.overruns.to_string()),
+                ("Telemetry drops", sample.telemetry_drop.to_string()),
+                ("Lost frames", sample.total_lost.to_string()),
+                ("Expected", sample.total_expected.to_string()),
+                ("TEC", sample.tec.to_string()),
+                ("REC", sample.rec.to_string()),
+                ("LEC", sample.lec.to_string()),
+                (
+                    "Bus off",
+                    if sample.bus_off { "YES" } else { "no" }.to_string(),
+                ),
+                (
+                    "Error passive",
+                    if sample.error_passive { "YES" } else { "no" }.to_string(),
+                ),
+                (
+                    "Error warning",
+                    if sample.error_warning { "YES" } else { "no" }.to_string(),
+                ),
+                ("RX frames/window", sample.rx.to_string()),
+                ("Motors heard", heard.to_string()),
+                ("Configured", sample.count.to_string()),
+                (
+                    "Running",
+                    if sample.running { "yes" } else { "no" }.to_string(),
+                ),
+                (
+                    "Loop",
+                    if self.closed_loop { "CLOSED" } else { "OPEN" }.to_string(),
+                ),
+                ("Config", format!("v{}", sample.config_version)),
+                (
+                    "Open all",
+                    format!(
+                        "{:.2} {}",
+                        self.open_all,
+                        if self.closed_loop { "" } else { "output" }
+                    ),
+                ),
+            ];
+            let palette = theme::Palette::of(ui.visuals());
+            let columns = if ui.available_width() >= 1100.0 { 6 } else { 4 };
+            egui::Grid::new(("metrics", columns))
+                .num_columns(columns * 2)
+                .spacing([18.0, 4.0])
+                .show(ui, |ui| {
+                    for (index, (label, value)) in values.iter().enumerate() {
+                        ui.label(RichText::new(*label).size(11.0).color(palette.muted_text));
+                        let color = if (*label == "Bus off" || *label == "Error passive")
+                            && value.starts_with("YES")
+                        {
+                            palette.error
+                        } else {
+                            palette.primary_text
+                        };
+                        ui.label(RichText::new(value).monospace().size(11.0).color(color));
+                        if (index + 1).is_multiple_of(columns) {
+                            ui.end_row();
+                        }
+                    }
+                    if !values.len().is_multiple_of(columns) {
                         ui.end_row();
                     }
-                }
-            });
+                });
+        });
     }
 
     fn plot_ui(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.strong("Speed (last 30 s)");
+        theme::section(ui, "Speed (last 30 s)", |ui| {
+            let palette = theme::Palette::of(ui.visuals());
             ui.label(
                 RichText::new("one line per motor; dashed line is the first motor's target")
-                    .color(Color32::from_rgb(107, 114, 128)),
+                    .color(palette.muted_text),
             );
-        });
-        let height = ui.available_height().max(180.0);
-        Plot::new("speed")
-            .legend(Legend::default())
-            .height(height)
-            .show(ui, |plot_ui| {
-                for (index, series) in self.history.motors.iter().enumerate() {
-                    if series.len() < 2 {
-                        continue;
+            let height = ui.available_height().max(180.0);
+            Plot::new("speed")
+                .legend(Legend::default())
+                .height(height)
+                .show(ui, |plot_ui| {
+                    for (index, series) in self.history.motors.iter().enumerate() {
+                        if series.len() < 2 {
+                            continue;
+                        }
+                        let name = self
+                            .motors
+                            .get(index)
+                            .map(|entry| format!("m{} {}", index + 1, entry.model.info().key))
+                            .unwrap_or_else(|| format!("m{}", index + 1));
+                        let stride = (series.len() / 1_000).max(1);
+                        let points: Vec<[f64; 2]> =
+                            series.iter().step_by(stride).copied().collect();
+                        plot_ui.line(
+                            Line::new(name, points)
+                                .color(palette.series[index % palette.series.len()])
+                                .width(1.5),
+                        );
                     }
-                    let name = self
-                        .motors
-                        .get(index)
-                        .map(|entry| format!("m{} {}", index + 1, entry.model.info().key))
-                        .unwrap_or_else(|| format!("m{}", index + 1));
-                    let stride = (series.len() / 1_000).max(1);
-                    let points: Vec<[f64; 2]> = series.iter().step_by(stride).copied().collect();
-                    plot_ui.line(
-                        Line::new(name, points)
-                            .color(COLORS[index % COLORS.len()])
-                            .width(1.5),
-                    );
-                }
-                if self.history.target.len() > 1 {
-                    let stride = (self.history.target.len() / 1_000).max(1);
-                    let points: Vec<[f64; 2]> = self
-                        .history
-                        .target
-                        .iter()
-                        .step_by(stride)
-                        .copied()
-                        .collect();
-                    plot_ui.line(
-                        Line::new("target", points)
-                            .color(Color32::from_rgb(148, 163, 184))
-                            .style(LineStyle::dashed_dense())
-                            .width(1.0),
-                    );
-                }
-            });
+                    if self.history.target.len() > 1 {
+                        let stride = (self.history.target.len() / 1_000).max(1);
+                        let points: Vec<[f64; 2]> = self
+                            .history
+                            .target
+                            .iter()
+                            .step_by(stride)
+                            .copied()
+                            .collect();
+                        plot_ui.line(
+                            Line::new("target", points)
+                                .color(palette.target_line)
+                                .style(LineStyle::dashed_dense())
+                                .width(1.0),
+                        );
+                    }
+                });
+        });
     }
 
     fn table_ui(&mut self, ui: &mut egui::Ui) {
-        ui.strong("Motors");
-        let sample = self.latest.clone().unwrap_or_default();
-        egui::ScrollArea::both().show(ui, |ui| {
-            egui::Grid::new("motor_table")
-                .num_columns(10)
-                .striped(true)
-                .spacing([5.0, 2.0])
+        theme::section(ui, "Motors", |ui| {
+            let palette = theme::Palette::of(ui.visuals());
+            ui.set_min_height(ui.available_height());
+            let sample = self.latest.clone().unwrap_or_default();
+            egui::ScrollArea::both()
+                .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    for heading in [
-                        "#", "Model", "Target", "Actual", "Error", "I", "C", "Age", "Loss", "Acc",
-                    ] {
-                        ui.label(RichText::new(heading).strong().size(10.0));
-                    }
-                    ui.end_row();
-                    for (index, entry) in self.motors.iter().enumerate() {
-                        let motor = sample.motors.get(index).copied().unwrap_or_default();
-                        let text = |value: String| RichText::new(value).monospace().size(10.0);
-                        ui.label(text(format!("{}", index + 1)));
-                        ui.label(text(entry.model.info().key.to_string()));
-                        ui.label(text(format!("{:.1}", motor.target)));
-                        ui.label(text(format!("{:.1}", motor.actual)));
-                        let error = motor.target - motor.actual;
-                        ui.label(text(format!("{error:+.1}")));
-                        ui.label(text(format!("{:.2}", motor.current)));
-                        ui.label(text(format!("{}", motor.temp)));
-                        let age = if sample.running && motor.age != u16::MAX {
-                            format!("{}", motor.age)
-                        } else {
-                            "--".into()
-                        };
-                        let age_color = if motor.age > 50 {
-                            Color32::from_rgb(251, 191, 36)
-                        } else {
-                            Color32::from_rgb(203, 213, 225)
-                        };
-                        ui.label(text(age).color(age_color));
-                        let loss = motor.loss as f32 / 10.0;
-                        ui.label(text(format!("{loss:.1} %")).color(if loss > 0.0 {
-                            Color32::from_rgb(251, 146, 60)
-                        } else {
-                            Color32::from_rgb(203, 213, 225)
-                        }));
-                        ui.label(text(format!("{:.0} %", motor.accuracy as f32 / 10.0)));
-                        ui.end_row();
-                    }
+                    egui::Grid::new("motor_table")
+                        .num_columns(10)
+                        .striped(true)
+                        .spacing([5.0, 2.0])
+                        .show(ui, |ui| {
+                            for heading in [
+                                "#", "Model", "Target", "Actual", "Error", "I", "C", "Age", "Loss",
+                                "Acc",
+                            ] {
+                                ui.label(
+                                    RichText::new(heading)
+                                        .strong()
+                                        .size(10.0)
+                                        .color(palette.primary_text),
+                                );
+                            }
+                            ui.end_row();
+                            for (index, entry) in self.motors.iter().enumerate() {
+                                let motor = sample.motors.get(index).copied().unwrap_or_default();
+                                let text = |value: String| {
+                                    RichText::new(value)
+                                        .monospace()
+                                        .size(10.0)
+                                        .color(palette.secondary_text)
+                                };
+                                ui.label(text(format!("{}", index + 1)));
+                                ui.label(text(entry.model.info().key.to_string()));
+                                ui.label(text(format!("{:.1}", motor.target)));
+                                ui.label(text(format!("{:.1}", motor.actual)));
+                                let error = motor.target - motor.actual;
+                                ui.label(text(format!("{error:+.1}")));
+                                ui.label(text(format!("{:.2}", motor.current)));
+                                ui.label(text(format!("{}", motor.temp)));
+                                let age = if sample.running && motor.age != u16::MAX {
+                                    format!("{}", motor.age)
+                                } else {
+                                    "--".into()
+                                };
+                                let age_color = if motor.age > 50 {
+                                    palette.warning
+                                } else {
+                                    palette.secondary_text
+                                };
+                                ui.label(text(age).color(age_color));
+                                let loss = motor.loss as f32 / 10.0;
+                                ui.label(text(format!("{loss:.1} %")).color(if loss > 0.0 {
+                                    palette.warning
+                                } else {
+                                    palette.secondary_text
+                                }));
+                                ui.label(text(format!("{:.0} %", motor.accuracy as f32 / 10.0)));
+                                ui.end_row();
+                            }
+                        });
                 });
         });
     }
@@ -817,6 +833,41 @@ impl GuiApp {
                     ui.monospace(line);
                 }
             });
+    }
+
+    fn log_panel_ui(&mut self, ui: &mut egui::Ui, expanded: bool) -> bool {
+        let palette = theme::Palette::of(ui.visuals());
+        let mut toggled = false;
+        ui.horizontal(|ui| {
+            if ui
+                .button(if expanded { "Collapse" } else { "Expand" })
+                .clicked()
+            {
+                toggled = true;
+            }
+            ui.label(
+                RichText::new("Board messages")
+                    .strong()
+                    .color(palette.primary_text),
+            );
+            if let Some(path) = &self.csv_path {
+                let text = format!("CSV: {}", path.display());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(text.clone())
+                            .size(11.0)
+                            .color(palette.muted_text),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(text);
+            }
+        });
+        if expanded {
+            ui.separator();
+            self.log_ui(ui);
+        }
+        toggled
     }
 
     fn motors_window(&mut self, ctx: &egui::Context) {
@@ -833,6 +884,7 @@ impl GuiApp {
     }
 
     fn motors_ui(&mut self, ui: &mut egui::Ui) {
+        let palette = theme::Palette::of(ui.visuals());
         ui.horizontal_wrapped(|ui| {
             if ui.button("Add").clicked() {
                 let id = next_id(&self.motors);
@@ -866,7 +918,7 @@ impl GuiApp {
                 self.apply_config(false);
             }
             if self.running && !self.demo {
-                ui.colored_label(Color32::from_rgb(251, 191, 36), "Stop before applying.");
+                ui.colored_label(palette.warning, "Stop before applying.");
             }
             ui.separator();
             ui.label("Profile");
@@ -1090,6 +1142,7 @@ impl GuiApp {
             .default_width(620.0)
             .resizable(true)
             .show(ctx, |ui| {
+                let palette = theme::Palette::of(ui.visuals());
                 ui.label(
                     "One command value and up to four feedback fields. Offsets are bytes in the \
                      8-byte frame; physical = raw * scale + bias.",
@@ -1143,7 +1196,7 @@ impl GuiApp {
                     );
                 });
                 if let Some(error) = &editor.error {
-                    ui.colored_label(Color32::from_rgb(248, 113, 113), error);
+                    ui.colored_label(palette.error, error);
                 }
                 if ui.button("Apply protocol").clicked() {
                     apply = true;
@@ -1182,37 +1235,54 @@ impl eframe::App for GuiApp {
         self.motors_window(&ctx);
         self.custom_window(&ctx);
 
+        let palette = theme::Palette::of(ui.visuals());
         egui::Panel::top("connection")
-            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 6)))
+            .show_separator_line(false)
+            .frame(theme::panel_frame(&palette, 6))
             .show(ui, |ui| self.connection_ui(ui));
         egui::Panel::top("controls")
-            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4)))
+            .show_separator_line(false)
+            .frame(theme::panel_frame(&palette, 4))
             .show(ui, |ui| self.controls_ui(ui));
-        egui::Panel::bottom("log")
-            .resizable(true)
-            .default_size(110.0)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.strong("Board messages");
-                    if let Some(path) = &self.csv_path {
-                        ui.label(
-                            RichText::new(format!("CSV: {}", path.display()))
-                                .color(Color32::from_rgb(107, 114, 128)),
-                        );
-                    }
-                });
-                self.log_ui(ui);
-            });
+        egui::Panel::top("live_metrics")
+            .show_separator_line(false)
+            .frame(theme::panel_frame(&palette, 4))
+            .show(ui, |ui| self.metrics_ui(ui));
+
+        let mut log_open = self.log_open;
+        let toggled = egui::Panel::show_switched(
+            ui,
+            &mut log_open,
+            egui::Panel::bottom("log_collapsed")
+                .exact_size(32.0)
+                .frame(theme::panel_frame(&palette, 4)),
+            egui::Panel::bottom("log_expanded")
+                .resizable(true)
+                .default_size(110.0)
+                .min_size(64.0)
+                .frame(theme::panel_frame(&palette, 4)),
+            |ui, expanded| self.log_panel_ui(ui, expanded),
+        )
+        .inner;
+        if toggled {
+            log_open = !log_open;
+        }
+        self.log_open = log_open;
+
+        let max_width = (ui.available_width() - 360.0).max(340.0);
         egui::Panel::right("live_motors")
             .resizable(true)
-            .default_size(640.0)
+            .default_size(480.0)
+            .min_size(340.0)
+            .max_size(max_width)
             .show(ui, |ui| self.table_ui(ui));
-        egui::CentralPanel::no_frame().show(ui, |ui| {
-            self.metrics_ui(ui);
-            ui.add_space(6.0);
-            self.plot_ui(ui);
-        });
+
+        egui::CentralPanel::default().show(ui, |ui| self.plot_ui(ui));
         ctx.request_repaint_after(Duration::from_millis(30));
+    }
+
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        visuals.panel_fill.to_normalized_gamma_f32()
     }
 }
 

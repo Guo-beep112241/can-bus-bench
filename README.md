@@ -55,8 +55,6 @@ can-bus-test/
 └── .github/workflows/  host and firmware checks, release artifacts
 ```
 
-`can-bus-core` is the only place that builds or decodes a motor frame. Firmware and GUI both use its
-catalogue; neither has a copy of the protocol table.
 
 ## Prerequisites
 
@@ -113,6 +111,10 @@ cargo run --release -p can-bus-gui -- --demo    # no board needed
 ```
 
 `--demo` feeds synthetic telemetry so the interface can be checked without hardware.
+
+The Theme selector in the top-right follows the system appearance by default and can be set to
+System, Dark or Light. The bottom Board messages log can be collapsed with its Collapse/Expand
+button.
 
 ## Use
 
