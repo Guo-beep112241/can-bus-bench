@@ -7,7 +7,7 @@ use can_bus_core::protocol::custom::{
     CUSTOM_SPEC_LEN, CustomSpec, Endian, FieldKind, FieldType, Quantity,
 };
 use can_bus_core::slots::{ConfigError, SlotConfig};
-use can_bus_core::{App, Bus};
+use can_bus_core::{App, Bus, BusKind, MAX_MOTORS};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -145,9 +145,10 @@ impl MotorEntry {
         config
     }
 
-    pub fn wire_line(&self) -> String {
+    pub fn wire_line(&self, bus: Bus) -> String {
         let mut line = format!(
-            "CFG ADD {} {} {} {} {:.3} {:.5} {:.5} {:.5} {:.4} {:.4} {:.4}",
+            "{}CFG ADD {} {} {} {} {:.3} {:.5} {:.5} {:.5} {:.4} {:.4} {:.4}",
+            bus_prefix(bus),
             self.model.info().key,
             self.mode.key(),
             self.can_id,
@@ -172,14 +173,41 @@ impl MotorEntry {
     }
 }
 
-pub fn validate_entries(entries: &[MotorEntry]) -> Result<(), String> {
-    if entries.len() > can_bus_core::MAX_MOTORS {
+pub fn bus_prefix(bus: Bus) -> &'static str {
+    match bus {
+        Bus::Can1 => "",
+        Bus::Can2 => "CAN2 ",
+        Bus::Can3 => "CAN3 ",
+    }
+}
+
+pub fn allowed_models(bus: Bus) -> impl Iterator<Item = Model> {
+    Model::ALL
+        .iter()
+        .copied()
+        .filter(move |model| bus.kind() == BusKind::Classic || model.supports_fd())
+}
+
+pub fn allowed_modes(model: Model, bus: Bus) -> &'static [ControlMode] {
+    model.modes_for(bus.kind())
+}
+
+pub fn validate_entries(bus: Bus, entries: &[MotorEntry]) -> Result<(), String> {
+    if entries.len() > bus.slots() {
         return Err(format!(
-            "the firmware holds at most {} motors",
-            can_bus_core::MAX_MOTORS
+            "{} holds at most {} motors",
+            bus.key(),
+            bus.slots()
         ));
     }
-    let mut app = App::<64>::new(0, Bus::Can1);
+    match bus {
+        Bus::Can1 => validate_for::<64>(bus, entries),
+        Bus::Can2 | Bus::Can3 => validate_for::<32>(bus, entries),
+    }
+}
+
+fn validate_for<const SLOTS: usize>(bus: Bus, entries: &[MotorEntry]) -> Result<(), String> {
+    let mut app = App::<SLOTS>::new(0, bus);
     for (index, entry) in entries.iter().enumerate() {
         app.add_motor(entry.config(), 0).map_err(|error| {
             format!(
@@ -369,14 +397,31 @@ impl History {
 #[derive(Serialize, Deserialize)]
 pub struct Profile {
     pub version: u32,
+    #[serde(default)]
+    pub closed_loop: bool,
+    #[serde(default)]
+    pub target_all: f32,
+    #[serde(default)]
+    pub open_all: f32,
+    #[serde(default)]
+    pub motors: Vec<MotorProfile>,
+    #[serde(default)]
+    pub buses: Vec<BusProfile>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct BusProfile {
+    pub bus: String,
+    pub enabled: bool,
     pub closed_loop: bool,
     pub target_all: f32,
     pub open_all: f32,
-    pub motors: Vec<MotorProfile>,
 }
 
 #[derive(Serialize, Deserialize)]
 pub struct MotorProfile {
+    #[serde(default = "default_bus")]
+    pub bus: String,
     pub model: String,
     pub mode: String,
     pub can_id: u16,
@@ -396,78 +441,173 @@ pub struct MotorProfile {
     pub custom: String,
 }
 
+fn default_bus() -> String {
+    Bus::Can1.key().into()
+}
+
+/// What one bus contributes to a saved profile.
+pub struct BusSnapshot<'a> {
+    pub bus: Bus,
+    pub enabled: bool,
+    pub closed_loop: bool,
+    pub target_all: f32,
+    pub open_all: f32,
+    pub motors: &'a [MotorEntry],
+}
+
+/// One bus after a profile has been parsed.
+pub struct LoadedBus {
+    pub bus: Bus,
+    pub enabled: bool,
+    pub closed_loop: bool,
+    pub target_all: f32,
+    pub open_all: f32,
+    pub motors: Vec<MotorEntry>,
+}
+
 impl Profile {
-    pub fn capture(
-        entries: &[MotorEntry],
-        closed_loop: bool,
-        target_all: f32,
-        open_all: f32,
-    ) -> Self {
+    pub fn capture(snapshots: &[BusSnapshot<'_>]) -> Self {
+        let first = snapshots
+            .iter()
+            .find(|snapshot| snapshot.bus == Bus::Can1)
+            .or_else(|| snapshots.first());
         Self {
-            version: 1,
-            closed_loop,
-            target_all,
-            open_all,
-            motors: entries
+            version: 2,
+            closed_loop: first.is_none_or(|snapshot| snapshot.closed_loop),
+            target_all: first.map_or(100.0, |snapshot| snapshot.target_all),
+            open_all: first.map_or(0.0, |snapshot| snapshot.open_all),
+            motors: snapshots
                 .iter()
-                .map(|entry| MotorProfile {
-                    model: entry.model.info().key.into(),
-                    mode: entry.mode.key().into(),
-                    can_id: entry.can_id,
-                    master_id: entry.master_id,
-                    limit: entry.limit,
-                    kp: entry.kp,
-                    ki: entry.ki,
-                    kd: entry.kd,
-                    p_max: entry.p_max,
-                    v_max: entry.v_max,
-                    t_max: entry.t_max,
-                    mit_kp: entry.mit_kp,
-                    mit_kd: entry.mit_kd,
-                    target: entry.target,
-                    open: entry.open,
-                    custom: hex_encode(&entry.custom.to_bytes()),
+                .flat_map(|snapshot| {
+                    snapshot.motors.iter().map(move |entry| MotorProfile {
+                        bus: snapshot.bus.key().into(),
+                        model: entry.model.info().key.into(),
+                        mode: entry.mode.key().into(),
+                        can_id: entry.can_id,
+                        master_id: entry.master_id,
+                        limit: entry.limit,
+                        kp: entry.kp,
+                        ki: entry.ki,
+                        kd: entry.kd,
+                        p_max: entry.p_max,
+                        v_max: entry.v_max,
+                        t_max: entry.t_max,
+                        mit_kp: entry.mit_kp,
+                        mit_kd: entry.mit_kd,
+                        target: entry.target,
+                        open: entry.open,
+                        custom: hex_encode(&entry.custom.to_bytes()),
+                    })
+                })
+                .collect(),
+            buses: snapshots
+                .iter()
+                .map(|snapshot| BusProfile {
+                    bus: snapshot.bus.key().into(),
+                    enabled: snapshot.enabled,
+                    closed_loop: snapshot.closed_loop,
+                    target_all: snapshot.target_all,
+                    open_all: snapshot.open_all,
                 })
                 .collect(),
         }
     }
 
-    pub fn to_entries(&self) -> Result<Vec<MotorEntry>, String> {
-        let mut entries = Vec::with_capacity(self.motors.len());
-        for (index, motor) in self.motors.iter().enumerate() {
-            let model = Model::from_key(&motor.model)
-                .ok_or_else(|| format!("motor {}: unknown model {}", index + 1, motor.model))?;
-            let mode = ControlMode::from_key(&motor.mode)
-                .ok_or_else(|| format!("motor {}: unknown mode {}", index + 1, motor.mode))?;
-            let mut entry = MotorEntry::new(model, motor.can_id);
-            entry.mode = mode;
-            entry.master_id = motor.master_id;
-            entry.limit = motor.limit;
-            entry.kp = motor.kp;
-            entry.ki = motor.ki;
-            entry.kd = motor.kd;
-            entry.p_max = motor.p_max;
-            entry.v_max = motor.v_max;
-            entry.t_max = motor.t_max;
-            entry.mit_kp = motor.mit_kp;
-            entry.mit_kd = motor.mit_kd;
-            entry.target = motor.target;
-            entry.open = motor.open;
-            if model == Model::Custom {
-                let bytes = hex_decode(&motor.custom)
-                    .ok_or_else(|| format!("motor {}: custom descriptor is not hex", index + 1))?;
-                if bytes.len() != CUSTOM_SPEC_LEN {
-                    return Err(format!(
-                        "motor {}: custom descriptor is not 86 bytes",
-                        index + 1
-                    ));
-                }
-                entry.custom = CustomSpec::from_bytes(&bytes)
-                    .map_err(|error| format!("motor {}: {}", index + 1, config_error(error)))?;
-            }
-            entries.push(entry);
+    pub fn to_buses(&self) -> Result<Vec<LoadedBus>, String> {
+        if self.version == 1 {
+            let entries = self.motors.iter().enumerate().try_fold(
+                Vec::with_capacity(self.motors.len()),
+                |mut entries, (index, motor)| {
+                    entries.push(self.entry_from(motor, Bus::Can1, index)?);
+                    Ok::<_, String>(entries)
+                },
+            )?;
+            validate_entries(Bus::Can1, &entries)?;
+            return Ok(vec![LoadedBus {
+                bus: Bus::Can1,
+                enabled: true,
+                closed_loop: self.closed_loop,
+                target_all: self.target_all,
+                open_all: self.open_all,
+                motors: entries,
+            }]);
         }
-        Ok(entries)
+        if self.version != 2 {
+            return Err(format!("profile version {} is not supported", self.version));
+        }
+        let mut loaded = Vec::with_capacity(Bus::ALL.len());
+        for bus in Bus::ALL {
+            let meta = self
+                .buses
+                .iter()
+                .find(|profile| Bus::from_token(&profile.bus) == Some(bus));
+            let mut entries = Vec::new();
+            for (index, motor) in self.motors.iter().enumerate() {
+                let motor_bus = Bus::from_token(&motor.bus)
+                    .ok_or_else(|| format!("motor {}: unknown bus {}", index + 1, motor.bus))?;
+                if motor_bus == bus {
+                    entries.push(self.entry_from(motor, bus, index)?);
+                }
+            }
+            validate_entries(bus, &entries)?;
+            loaded.push(LoadedBus {
+                bus,
+                enabled: meta.map_or(bus == Bus::Can1, |meta| meta.enabled),
+                closed_loop: meta.is_none_or(|meta| meta.closed_loop),
+                target_all: meta.map_or(100.0, |meta| meta.target_all),
+                open_all: meta.map_or(0.0, |meta| meta.open_all),
+                motors: entries,
+            });
+        }
+        Ok(loaded)
+    }
+
+    fn entry_from(
+        &self,
+        motor: &MotorProfile,
+        bus: Bus,
+        index: usize,
+    ) -> Result<MotorEntry, String> {
+        let model = Model::from_key(&motor.model)
+            .ok_or_else(|| format!("motor {}: unknown model {}", index + 1, motor.model))?;
+        let mode = ControlMode::from_key(&motor.mode)
+            .ok_or_else(|| format!("motor {}: unknown mode {}", index + 1, motor.mode))?;
+        if !allowed_modes(model, bus).contains(&mode) {
+            return Err(format!(
+                "motor {}: {} / {} is not available on {}",
+                index + 1,
+                model.info().key,
+                mode.key(),
+                bus.key()
+            ));
+        }
+        let mut entry = MotorEntry::new(model, motor.can_id);
+        entry.mode = mode;
+        entry.master_id = motor.master_id;
+        entry.limit = motor.limit;
+        entry.kp = motor.kp;
+        entry.ki = motor.ki;
+        entry.kd = motor.kd;
+        entry.p_max = motor.p_max;
+        entry.v_max = motor.v_max;
+        entry.t_max = motor.t_max;
+        entry.mit_kp = motor.mit_kp;
+        entry.mit_kd = motor.mit_kd;
+        entry.target = motor.target;
+        entry.open = motor.open;
+        if model == Model::Custom {
+            let bytes = hex_decode(&motor.custom)
+                .ok_or_else(|| format!("motor {}: custom descriptor is not hex", index + 1))?;
+            if bytes.len() != CUSTOM_SPEC_LEN {
+                return Err(format!(
+                    "motor {}: custom descriptor is not 86 bytes",
+                    index + 1
+                ));
+            }
+            entry.custom = CustomSpec::from_bytes(&bytes)
+                .map_err(|error| format!("motor {}: {}", index + 1, config_error(error)))?;
+        }
+        Ok(entry)
     }
 }
 
@@ -589,7 +729,7 @@ pub struct CsvLog {
 }
 
 impl CsvLog {
-    pub fn new(count: usize) -> Result<(Self, std::path::PathBuf), String> {
+    pub fn new() -> Result<(Self, std::path::PathBuf), String> {
         std::fs::create_dir_all("logs").map_err(|error| error.to_string())?;
         let secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -602,7 +742,7 @@ impl CsvLog {
             rows: 0,
         };
         let mut header = GLOBAL_FIELDS.join(",");
-        for motor in 0..count {
+        for motor in 0..MAX_MOTORS {
             for field in MOTOR_FIELDS {
                 header.push_str(&format!(",m{}_{field}", motor + 1));
             }
@@ -645,22 +785,26 @@ impl CsvLog {
             sample.bus.number(),
         )
         .map_err(|error| error.to_string())?;
-        for motor in &sample.motors {
-            write!(
-                self.file,
-                ",{:.1},{:.1},{:.2},{:.2},{},{},{},{},{:.1},{}",
-                motor.target,
-                motor.actual,
-                motor.current,
-                motor.torque,
-                motor.temp,
-                motor.age,
-                motor.loss,
-                motor.accuracy,
-                motor.mae,
-                motor.state,
-            )
-            .map_err(|error| error.to_string())?;
+        for index in 0..MAX_MOTORS {
+            if let Some(motor) = sample.motors.get(index) {
+                write!(
+                    self.file,
+                    ",{:.1},{:.1},{:.2},{:.2},{},{},{},{},{:.1},{}",
+                    motor.target,
+                    motor.actual,
+                    motor.current,
+                    motor.torque,
+                    motor.temp,
+                    motor.age,
+                    motor.loss,
+                    motor.accuracy,
+                    motor.mae,
+                    motor.state,
+                )
+                .map_err(|error| error.to_string())?;
+            } else {
+                write!(self.file, ",,,,,,,,,,").map_err(|error| error.to_string())?;
+            }
         }
         writeln!(self.file).map_err(|error| error.to_string())?;
         self.rows = self.rows.saturating_add(1);
@@ -718,12 +862,58 @@ mod tests {
         custom.custom.command_id = 0x210;
         custom.custom.feedback_id = 0x211;
         let entries = vec![gm, custom];
-        let profile = Profile::capture(&entries, false, 80.0, 0.5);
-        let loaded = profile.to_entries().expect("the profile is valid");
-        assert_eq!(loaded.len(), 2);
-        assert_eq!(loaded[0].can_id, 1);
-        assert!((loaded[0].target - 120.0).abs() < 0.001);
-        assert_eq!(loaded[1].custom.command_id, 0x210);
-        assert!(!profile.closed_loop);
+        let profile = Profile::capture(&[BusSnapshot {
+            bus: Bus::Can1,
+            enabled: true,
+            closed_loop: false,
+            target_all: 80.0,
+            open_all: 0.5,
+            motors: &entries,
+        }]);
+        let loaded = profile.to_buses().expect("the profile is valid");
+        let can1 = loaded.iter().find(|bus| bus.bus == Bus::Can1).unwrap();
+        assert_eq!(can1.motors.len(), 2);
+        assert_eq!(can1.motors[0].can_id, 1);
+        assert!((can1.motors[0].target - 120.0).abs() < 0.001);
+        assert_eq!(can1.motors[1].custom.command_id, 0x210);
+        assert!(!can1.closed_loop);
+        assert_eq!(profile.version, 2);
+    }
+
+    #[test]
+    fn a_v1_profile_loads_on_can1_and_fd_buses_filter_models() {
+        let v1 = Profile {
+            version: 1,
+            closed_loop: true,
+            target_all: 100.0,
+            open_all: 0.0,
+            motors: vec![MotorProfile {
+                bus: default_bus(),
+                model: "GM6020".into(),
+                mode: "CURRENT".into(),
+                can_id: 1,
+                master_id: 0,
+                limit: 1.62,
+                kp: 0.0,
+                ki: 0.0,
+                kd: 0.0,
+                p_max: std::f32::consts::PI,
+                v_max: 30.0,
+                t_max: 2.0,
+                mit_kp: 0.0,
+                mit_kd: 0.0,
+                target: 100.0,
+                open: 0.0,
+                custom: String::new(),
+            }],
+            buses: Vec::new(),
+        };
+        let loaded = v1.to_buses().expect("a v1 profile migrates to CAN1");
+        let can1 = loaded.iter().find(|bus| bus.bus == Bus::Can1).unwrap();
+        assert_eq!(can1.motors.len(), 1);
+
+        assert!(allowed_models(Bus::Can2).all(|model| model.supports_fd()));
+        assert!(!allowed_modes(Model::Dm4340, Bus::Can2).contains(&ControlMode::DmMultiCurrent));
+        assert!(validate_entries(Bus::Can2, &[MotorEntry::new(Model::Gm6020, 1)]).is_err());
     }
 }

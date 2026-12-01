@@ -5,14 +5,14 @@ mod model;
 mod serial;
 mod theme;
 
-use can_bus_core::Bus;
 use can_bus_core::catalog::{ControlMode, Family, Model};
 use can_bus_core::protocol::custom::{CustomSpec, Endian, FieldKind, FieldType, Quantity};
+use can_bus_core::{Bus, BusMask};
 use eframe::egui::{self, RichText};
 use egui_plot::{Legend, Line, LineStyle, Plot};
 use model::{
-    CsvLog, History, MotorEntry, MotorSample, Profile, Sample, bytes_hex, endian_label,
-    field_kind_label, field_type_label, quantity_label,
+    BusSnapshot, CsvLog, History, MotorEntry, MotorSample, Profile, Sample, allowed_models,
+    allowed_modes, bytes_hex, endian_label, field_kind_label, field_type_label, quantity_label,
 };
 use serial::{LinkEvent, SerialLink, list_ports};
 use std::collections::VecDeque;
@@ -28,14 +28,7 @@ struct CustomEditor {
     error: Option<String>,
 }
 
-struct GuiApp {
-    ports: Vec<String>,
-    port: String,
-    link: Option<SerialLink>,
-    status: String,
-    theme: egui::ThemePreference,
-    log_open: bool,
-    logs: VecDeque<String>,
+struct BusState {
     motors: Vec<MotorEntry>,
     selected: Option<usize>,
     closed_loop: bool,
@@ -44,13 +37,45 @@ struct GuiApp {
     running: bool,
     latest: Option<Sample>,
     history: History,
+    config_dirty: bool,
+    mismatch_warned: bool,
+}
+
+impl BusState {
+    fn new(config_dirty: bool) -> Self {
+        Self {
+            motors: Vec::new(),
+            selected: None,
+            closed_loop: true,
+            target_all: 100.0,
+            open_all: 0.0,
+            running: false,
+            latest: None,
+            history: History::default(),
+            config_dirty,
+            mismatch_warned: false,
+        }
+    }
+}
+
+struct GuiApp {
+    ports: Vec<String>,
+    port: String,
+    link: Option<SerialLink>,
+    status: String,
+    theme: egui::ThemePreference,
+    log_open: bool,
+    logs: VecDeque<String>,
+    buses: [BusState; 3],
+    enabled: BusMask,
+    view_bus: Bus,
+    setup_bus: Bus,
+    protocol_version: u32,
     csv: Option<CsvLog>,
     csv_path: Option<PathBuf>,
     show_motors: bool,
     custom: Option<CustomEditor>,
     profile_name: String,
-    config_dirty: bool,
-    mismatch_warned: bool,
     demo: bool,
     demo_start: Instant,
     demo_last: Instant,
@@ -75,21 +100,20 @@ impl GuiApp {
             theme: egui::ThemePreference::System,
             log_open: true,
             logs: VecDeque::new(),
-            motors: Vec::new(),
-            selected: None,
-            closed_loop: true,
-            target_all: 100.0,
-            open_all: 0.0,
-            running: false,
-            latest: None,
-            history: History::default(),
+            buses: [
+                BusState::new(!demo),
+                BusState::new(!demo),
+                BusState::new(!demo),
+            ],
+            enabled: BusMask::only(Bus::Can1),
+            view_bus: Bus::Can1,
+            setup_bus: Bus::Can1,
+            protocol_version: 2,
             csv: None,
             csv_path: None,
             show_motors: setup,
             custom: None,
             profile_name: "default".into(),
-            config_dirty: !demo,
-            mismatch_warned: false,
             demo,
             demo_start: Instant::now(),
             demo_last: Instant::now(),
@@ -105,22 +129,87 @@ impl GuiApp {
         app
     }
 
+    fn state(&self, bus: Bus) -> &BusState {
+        &self.buses[bus.index()]
+    }
+
+    fn state_mut(&mut self, bus: Bus) -> &mut BusState {
+        &mut self.buses[bus.index()]
+    }
+
+    fn send_bus(&mut self, bus: Bus, line: &str) {
+        self.send(&format!("{}{line}", model::bus_prefix(bus)));
+    }
+
+    fn set_bus_enabled(&mut self, bus: Bus, enabled: bool) {
+        self.enabled.set(bus, enabled);
+        if self.link.is_some() && !self.demo {
+            self.send(&format!(
+                "BUS {} {}",
+                bus.number(),
+                if enabled { "ON" } else { "OFF" }
+            ));
+        }
+        if enabled {
+            self.view_bus = bus;
+            self.setup_bus = bus;
+        } else {
+            self.buses[bus.index()].running = false;
+            if self.view_bus == bus {
+                self.view_bus = self.enabled.iter().next().unwrap_or(Bus::Can1);
+            }
+            if self.setup_bus == bus {
+                self.setup_bus = self.view_bus;
+            }
+        }
+    }
+
     fn load_demo_motors(&mut self) {
         let mut gm = MotorEntry::new(Model::Gm6020, 1);
         gm.target = 100.0;
         let mut m3508 = MotorEntry::new(Model::DjiM3508, 2);
         m3508.target = 150.0;
         let mut dm = MotorEntry::new(Model::Dm4310, 3);
-        dm.mode = ControlMode::Mit;
         dm.master_id = 4;
         dm.target = 120.0;
         let mut lk = MotorEntry::new(Model::LkMg4010, 5);
-        lk.mode = ControlMode::Speed;
+        lk.set_mode(ControlMode::Speed);
         lk.target = 200.0;
-        self.motors = vec![gm, m3508, dm, lk];
-        self.selected = Some(0);
-        self.config_dirty = false;
-        self.history.resize(self.motors.len());
+        self.buses[Bus::Can1.index()].motors = vec![gm, m3508, dm, lk];
+
+        let mut a = MotorEntry::new(Model::Dm4310, 1);
+        a.master_id = 0x11;
+        a.target = 120.0;
+        let mut b = MotorEntry::new(Model::Dm4340, 2);
+        b.master_id = 0x12;
+        b.set_mode(ControlMode::PositionVelocity);
+        b.target = 60.0;
+        let mut c = MotorEntry::new(Model::Dm8009, 3);
+        c.master_id = 0x13;
+        c.set_mode(ControlMode::Velocity);
+        c.target = 80.0;
+        self.buses[Bus::Can2.index()].motors = vec![a, b, c];
+
+        let mut d = MotorEntry::new(Model::Dm4340P, 1);
+        d.master_id = 0x21;
+        d.target = 50.0;
+        let mut e = MotorEntry::new(Model::Dm6248P, 2);
+        e.master_id = 0x22;
+        e.set_mode(ControlMode::ForcePosition);
+        e.target = 40.0;
+        let mut f = MotorEntry::new(Model::Dm8009P, 3);
+        f.master_id = 0x23;
+        f.set_mode(ControlMode::Velocity);
+        f.target = 70.0;
+        self.buses[Bus::Can3.index()].motors = vec![d, e, f];
+
+        for state in &mut self.buses {
+            state.selected = (!state.motors.is_empty()).then_some(0);
+            state.config_dirty = false;
+            state.latest = None;
+            state.history.clear();
+            state.history.resize(state.motors.len());
+        }
     }
 
     fn log(&mut self, text: impl Into<String>) {
@@ -154,13 +243,26 @@ impl GuiApp {
                 self.status = "connected".into();
                 self.csv = None;
                 self.csv_path = None;
-                self.mismatch_warned = false;
                 self.log(format!("opened {}", self.port));
+                for state in &mut self.buses {
+                    state.mismatch_warned = false;
+                }
                 self.send("CAPS");
                 self.send("STATUS");
                 // A previous session may have left the board running; STOP first, then replace
-                // the motor list.
+                // the motor list and select the buses this window uses.
                 self.send("STOP");
+                for bus in Bus::ALL {
+                    self.send(&format!(
+                        "BUS {} {}",
+                        bus.number(),
+                        if self.enabled.contains(bus) {
+                            "ON"
+                        } else {
+                            "OFF"
+                        }
+                    ));
+                }
                 self.apply_config(true);
             }
             Err(error) => {
@@ -171,11 +273,13 @@ impl GuiApp {
     }
 
     fn disconnect(&mut self) {
-        if self.link.is_some() && self.running {
+        if self.link.is_some() && self.buses.iter().any(|state| state.running) {
             self.send("STOP");
         }
         self.link = None;
-        self.running = false;
+        for state in &mut self.buses {
+            state.running = false;
+        }
         self.status = "disconnected".into();
         self.csv = None;
         self.csv_path = None;
@@ -203,9 +307,10 @@ impl GuiApp {
         }
     }
 
-    fn send_runtime(&mut self) {
-        let mut lines = Vec::with_capacity(self.motors.len() * 4 + 1);
-        for (index, entry) in self.motors.iter().enumerate() {
+    fn send_runtime(&mut self, bus: Bus) {
+        let state = self.state(bus);
+        let mut lines = Vec::with_capacity(state.motors.len() * 4 + 1);
+        for (index, entry) in state.motors.iter().enumerate() {
             lines.push(format!("TARGET {index} {:.1}", entry.target));
             lines.push(format!("OPEN {index} {:.3}", entry.open));
             lines.push(format!(
@@ -217,79 +322,114 @@ impl GuiApp {
                 entry.mit_kp, entry.mit_kd
             ));
         }
-        if self.closed_loop {
+        if state.closed_loop {
             lines.push("LOOP CLOSED".into());
         } else {
-            lines.push(format!("LOOP OPEN {:.3}", self.open_all));
+            lines.push(format!("LOOP OPEN {:.3}", state.open_all));
         }
         for line in lines {
-            self.send(&line);
+            self.send_bus(bus, &line);
         }
     }
 
     fn apply_config(&mut self, quiet: bool) {
-        if self.running {
-            self.log("stop before applying a new motor list");
+        let buses: Vec<Bus> = self.enabled.iter().collect();
+        if buses.is_empty() {
+            if !quiet {
+                self.log("select at least one bus");
+            }
             return;
         }
-        if let Err(error) = model::validate_entries(&self.motors) {
-            self.log(format!("configuration rejected: {error}"));
-            return;
+        for bus in &buses {
+            let state = self.state(*bus);
+            if state.running {
+                self.log(format!(
+                    "stop {} before applying a new motor list",
+                    bus.key()
+                ));
+                return;
+            }
+            if let Err(error) = model::validate_entries(*bus, &state.motors) {
+                self.log(format!("{} configuration rejected: {error}", bus.key()));
+                return;
+            }
         }
         if self.link.is_none() {
-            self.config_dirty = true;
+            for bus in &buses {
+                self.state_mut(*bus).config_dirty = true;
+            }
             if !quiet {
                 self.log("not connected; the motor list is kept for the next Connect");
             }
             return;
         }
-        self.send("CFG CLEAR");
-        let lines: Vec<String> = self.motors.iter().map(MotorEntry::wire_line).collect();
-        for line in lines {
-            self.send(&line);
-        }
-        self.send("CFG END");
-        self.config_dirty = false;
-        self.mismatch_warned = false;
-        self.send_runtime();
-        if !quiet {
-            self.log(format!("sent {} motor(s)", self.motors.len()));
+        for bus in buses {
+            let lines: Vec<String> = self
+                .state(bus)
+                .motors
+                .iter()
+                .map(|entry| entry.wire_line(bus))
+                .collect();
+            let count = self.state(bus).motors.len();
+            self.send_bus(bus, "CFG CLEAR");
+            for line in lines {
+                self.send(&line);
+            }
+            self.send_bus(bus, "CFG END");
+            let state = self.state_mut(bus);
+            state.config_dirty = false;
+            state.mismatch_warned = false;
+            self.send_runtime(bus);
+            if !quiet {
+                self.log(format!("{}: sent {count} motor(s)", bus.key()));
+            }
         }
     }
 
     fn start(&mut self) {
-        if self.motors.is_empty() {
-            self.log("add at least one motor");
+        let buses: Vec<Bus> = self.enabled.iter().collect();
+        if buses.iter().all(|bus| self.state(*bus).motors.is_empty()) {
+            self.log("add at least one motor on an enabled bus");
             return;
         }
-        if let Err(error) = model::validate_entries(&self.motors) {
-            self.log(format!("configuration rejected: {error}"));
-            return;
-        }
-        if self.config_dirty {
-            self.apply_config(true);
-            if self.config_dirty {
+        for bus in &buses {
+            if let Err(error) = model::validate_entries(*bus, &self.state(*bus).motors) {
+                self.log(format!("{} configuration rejected: {error}", bus.key()));
                 return;
             }
         }
-        self.send_runtime();
+        if buses.iter().any(|bus| self.state(*bus).config_dirty) {
+            self.apply_config(true);
+            if buses.iter().any(|bus| self.state(*bus).config_dirty) {
+                return;
+            }
+        }
+        for bus in buses {
+            self.send_runtime(bus);
+        }
         self.send("START");
     }
 
     fn stop(&mut self) {
         self.send("STOP");
+        for state in &mut self.buses {
+            state.running = false;
+        }
     }
 
     fn zero(&mut self) {
         self.send("ZERO");
+        for state in &mut self.buses {
+            state.running = false;
+        }
     }
 
     fn clear_stats(&mut self) {
         self.send("CLEAR");
     }
 
-    fn open_csv(&mut self, count: usize) {
-        match CsvLog::new(count) {
+    fn open_csv(&mut self) {
+        match CsvLog::new() {
             Ok((csv, path)) => {
                 self.csv = Some(csv);
                 self.log(format!("logging to {}", path.display()));
@@ -325,7 +465,9 @@ impl GuiApp {
         }
         if closed {
             self.link = None;
-            self.running = false;
+            for state in &mut self.buses {
+                state.running = false;
+            }
             self.status = "disconnected".into();
             self.csv = None;
         }
@@ -339,32 +481,52 @@ impl GuiApp {
             }
             return;
         }
-        self.log(line);
-        if line.starts_with("$R,cfg,") {
-            self.config_dirty = false;
+        if let Some(rest) = line.strip_prefix("$R,caps,")
+            && let Some(version) = rest
+                .split(',')
+                .next()
+                .and_then(|text| text.parse::<u32>().ok())
+        {
+            self.protocol_version = version;
+            if version < 2 {
+                self.enabled = BusMask::only(Bus::Can1);
+                self.view_bus = Bus::Can1;
+                self.setup_bus = Bus::Can1;
+                self.log("firmware is single-bus; showing CAN1 only");
+            }
         }
+        if let Some(rest) = line.strip_prefix("$R,cfg,") {
+            let mut fields = rest.split(',');
+            let bus = fields.next().and_then(Bus::from_token).unwrap_or(Bus::Can1);
+            self.state_mut(bus).config_dirty = false;
+        }
+        self.log(line);
     }
 
     fn on_sample(&mut self, sample: Sample) {
-        self.running = sample.running;
-        if sample.motors.len() != self.motors.len() && !self.mismatch_warned {
-            self.mismatch_warned = true;
-            self.log(format!(
-                "firmware reports {} motor(s), the list has {}; apply the motor list again",
-                sample.motors.len(),
-                self.motors.len()
-            ));
-        }
+        let bus = sample.bus;
         if self.csv.is_none() {
-            self.open_csv(sample.count);
+            self.open_csv();
         }
         let csv_error = self.csv.as_mut().and_then(|csv| csv.write(&sample).err());
         if let Some(error) = csv_error {
             self.log(format!("CSV write failed: {error}"));
             self.csv = None;
         }
-        self.history.push(&sample);
-        self.latest = Some(sample);
+        let state = self.state_mut(bus);
+        state.running = sample.running;
+        let mismatch = sample.motors.len() != state.motors.len() && !state.mismatch_warned;
+        let reported = sample.motors.len();
+        let configured = state.motors.len();
+        let key = bus.key();
+        state.history.push(&sample);
+        state.latest = Some(sample);
+        if mismatch {
+            self.state_mut(bus).mismatch_warned = true;
+            self.log(format!(
+                "{key}: firmware reports {reported} motor(s), the list has {configured}; apply the motor list again"
+            ));
+        }
     }
 
     fn tick_demo(&mut self) {
@@ -373,58 +535,62 @@ impl GuiApp {
         }
         self.demo_last = Instant::now();
         let t_ms = self.demo_start.elapsed().as_millis() as u64;
-        let count = self.motors.len();
-        if count == 0 {
-            return;
-        }
         let t = t_ms as f32 / 1000.0;
-        let mut sample = Sample {
-            bus: Bus::Can1,
-            seq: t_ms / 20,
-            t_ms,
-            config_version: 1,
-            count,
-            running: true,
-            load: 640,
-            attempt: 655,
-            tx_ok: count as u32,
-            tx_fail: 0,
-            rx: count as u32 * 10,
-            budget: 0,
-            dt_max_us: 1040,
-            work_max_us: 210,
-            overruns: 0,
-            total_loss: 3,
-            telemetry_drop: 0,
-            total_lost: 2,
-            total_expected: 6000,
-            tec: 0,
-            rec: 0,
-            lec: 0,
-            bus_off: false,
-            error_passive: false,
-            error_warning: false,
-            motors: Vec::with_capacity(count),
-        };
-        for (index, entry) in self.motors.iter().enumerate() {
-            let phase = index as f32 * 0.7;
-            let actual = entry.target + (t * 2.0 + phase).sin() * 8.0;
-            sample.motors.push(MotorSample {
-                target: entry.target,
-                actual,
-                current: 0.8 + (t + phase).cos() * 0.2,
-                torque: 0.4 + (t * 0.5 + phase).sin() * 0.1,
-                temp: 35 + index as i16,
-                age: 2,
-                loss: (index as u16 * 2) % 7,
-                accuracy: 980,
-                mae: 2.2,
-                state: 1,
-            });
+        let buses: Vec<Bus> = self.enabled.iter().collect();
+        for bus in buses {
+            let state = self.state_mut(bus);
+            let count = state.motors.len();
+            if count == 0 {
+                continue;
+            }
+            let mut sample = Sample {
+                bus,
+                seq: t_ms / 20,
+                t_ms,
+                config_version: 1,
+                count,
+                running: true,
+                load: 640,
+                attempt: 655,
+                tx_ok: count as u32,
+                tx_fail: 0,
+                rx: count as u32 * 10,
+                budget: 0,
+                dt_max_us: 1040,
+                work_max_us: 210,
+                overruns: 0,
+                total_loss: 3,
+                telemetry_drop: 0,
+                total_lost: 2,
+                total_expected: 6000,
+                tec: 0,
+                rec: 0,
+                lec: 0,
+                bus_off: false,
+                error_passive: false,
+                error_warning: false,
+                motors: Vec::with_capacity(count),
+            };
+            for (index, entry) in state.motors.iter().enumerate() {
+                let phase = index as f32 * 0.7;
+                let actual = entry.target + (t * 2.0 + phase).sin() * 8.0;
+                sample.motors.push(MotorSample {
+                    target: entry.target,
+                    actual,
+                    current: 0.8 + (t + phase).cos() * 0.2,
+                    torque: 0.4 + (t * 0.5 + phase).sin() * 0.1,
+                    temp: 35 + index as i16,
+                    age: 2,
+                    loss: (index as u16 * 2) % 7,
+                    accuracy: 980,
+                    mae: 2.2,
+                    state: 1,
+                });
+            }
+            state.running = true;
+            state.history.push(&sample);
+            state.latest = Some(sample);
         }
-        self.running = true;
-        self.history.push(&sample);
-        self.latest = Some(sample);
     }
 
     fn save_profile(&mut self) {
@@ -433,12 +599,21 @@ impl GuiApp {
             self.log("profile name is empty");
             return;
         }
-        let profile = Profile::capture(
-            &self.motors,
-            self.closed_loop,
-            self.target_all,
-            self.open_all,
-        );
+        let snapshots: Vec<BusSnapshot<'_>> = Bus::ALL
+            .iter()
+            .map(|bus| {
+                let state = self.state(*bus);
+                BusSnapshot {
+                    bus: *bus,
+                    enabled: self.enabled.contains(*bus),
+                    closed_loop: state.closed_loop,
+                    target_all: state.target_all,
+                    open_all: state.open_all,
+                    motors: &state.motors,
+                }
+            })
+            .collect();
+        let profile = Profile::capture(&snapshots);
         let path = PathBuf::from("profiles").join(format!("{name}.json"));
         if let Err(error) = std::fs::create_dir_all("profiles") {
             self.log(format!("profile directory failed: {error}"));
@@ -462,37 +637,46 @@ impl GuiApp {
                 serde_json::from_str::<Profile>(&text).map_err(|error| error.to_string())
             });
         match result {
-            Ok(profile) => {
-                if profile.version != 1 {
-                    self.log(format!(
-                        "profile version {} is not supported",
-                        profile.version
-                    ));
-                    return;
-                }
-                match profile.to_entries() {
-                    Ok(entries) => {
-                        self.motors = entries;
-                        self.selected = if self.motors.is_empty() {
-                            None
-                        } else {
-                            Some(0)
-                        };
-                        self.closed_loop = profile.closed_loop;
-                        self.target_all = profile.target_all;
-                        self.open_all = profile.open_all;
-                        self.history.clear();
-                        self.history.resize(self.motors.len());
-                        self.config_dirty = true;
-                        self.log(format!(
-                            "loaded {} ({} motor(s))",
-                            path.display(),
-                            self.motors.len()
-                        ));
+            Ok(profile) => match profile.to_buses() {
+                Ok(loaded) => {
+                    for state in &mut self.buses {
+                        state.motors.clear();
+                        state.selected = None;
+                        state.running = false;
+                        state.latest = None;
+                        state.history.clear();
+                        state.config_dirty = true;
                     }
-                    Err(error) => self.log(format!("load failed: {error}")),
+                    let mut enabled = BusMask::NONE;
+                    let mut total = 0;
+                    for bus in loaded {
+                        let state = self.state_mut(bus.bus);
+                        total += bus.motors.len();
+                        state.selected = (!bus.motors.is_empty()).then_some(0);
+                        state.motors = bus.motors;
+                        state.closed_loop = bus.closed_loop;
+                        state.target_all = bus.target_all;
+                        state.open_all = bus.open_all;
+                        state.running = false;
+                        state.latest = None;
+                        state.history.clear();
+                        state.history.resize(state.motors.len());
+                        state.config_dirty = true;
+                        state.mismatch_warned = false;
+                        if bus.enabled {
+                            enabled.set(bus.bus, true);
+                        }
+                    }
+                    if self.protocol_version < 2 || enabled == BusMask::NONE {
+                        enabled = BusMask::only(Bus::Can1);
+                    }
+                    self.enabled = enabled;
+                    self.view_bus = self.enabled.iter().next().unwrap_or(Bus::Can1);
+                    self.setup_bus = self.view_bus;
+                    self.log(format!("loaded {} ({} motor(s))", path.display(), total));
                 }
-            }
+                Err(error) => self.log(format!("load failed: {error}")),
+            },
             Err(error) => self.log(format!("load failed: {error}")),
         }
     }
@@ -549,81 +733,126 @@ impl GuiApp {
                     RichText::new("The board's USB-C port is the link.").color(palette.muted_text),
                 );
             });
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Buses");
+                let enabled = self.enabled;
+                for bus in Bus::ALL {
+                    let mut on = enabled.contains(bus);
+                    let available = self.protocol_version >= 2 || bus == Bus::Can1;
+                    if ui
+                        .add_enabled(available, egui::Checkbox::new(&mut on, bus.key()))
+                        .changed()
+                    {
+                        self.set_bus_enabled(bus, on);
+                    }
+                }
+            });
         });
     }
 
     fn controls_ui(&mut self, ui: &mut egui::Ui) {
+        let bus = self.view_bus;
+        let palette = theme::Palette::of(ui.visuals());
+        let mut lines = Vec::new();
+        let mut start = false;
+        let mut stop = false;
+        let mut zero = false;
+        let mut clear = false;
+        let mut show_motors = false;
         theme::section(ui, "Test control", |ui| {
-            let palette = theme::Palette::of(ui.visuals());
             ui.horizontal_wrapped(|ui| {
-                let mut closed = self.closed_loop;
+                ui.label(
+                    RichText::new(bus.key())
+                        .strong()
+                        .color(palette.primary_text),
+                );
+                ui.separator();
+                let state = &mut self.buses[bus.index()];
+                let mut closed = state.closed_loop;
                 if ui.checkbox(&mut closed, "Closed loop").changed() {
-                    self.closed_loop = closed;
-                    if self.closed_loop {
-                        self.send("LOOP CLOSED");
+                    state.closed_loop = closed;
+                    if state.closed_loop {
+                        lines.push("LOOP CLOSED".into());
                     } else {
-                        self.send(&format!("LOOP OPEN {:.3}", self.open_all));
+                        lines.push(format!("LOOP OPEN {:.3}", state.open_all));
                     }
                 }
                 ui.label("Target all");
                 ui.add(
-                    egui::DragValue::new(&mut self.target_all)
+                    egui::DragValue::new(&mut state.target_all)
                         .speed(1.0)
                         .range(-2000.0..=2000.0),
                 );
                 ui.label("rpm");
                 ui.label("Open all");
                 ui.add(
-                    egui::DragValue::new(&mut self.open_all)
+                    egui::DragValue::new(&mut state.open_all)
                         .speed(0.01)
                         .range(-30.0..=30.0),
                 );
                 if ui.button("Apply to all").clicked() {
-                    for entry in &mut self.motors {
-                        entry.target = self.target_all;
-                        entry.open = self.open_all;
+                    for entry in &mut state.motors {
+                        entry.target = state.target_all;
+                        entry.open = state.open_all;
                     }
-                    let lines: Vec<String> = self
-                        .motors
-                        .iter()
-                        .enumerate()
-                        .flat_map(|(index, entry)| {
-                            [
-                                format!("TARGET {index} {:.1}", entry.target),
-                                format!("OPEN {index} {:.3}", entry.open),
-                            ]
-                        })
-                        .collect();
-                    for line in lines {
-                        self.send(&line);
+                    for (index, entry) in state.motors.iter().enumerate() {
+                        lines.push(format!("TARGET {index} {:.1}", entry.target));
+                        lines.push(format!("OPEN {index} {:.3}", entry.open));
                     }
                 }
                 ui.separator();
-                if ui.button("START").clicked() {
-                    self.start();
-                }
-                if ui.button("STOP").clicked() {
-                    self.stop();
-                }
-                if ui.button("ZERO").clicked() {
-                    self.zero();
-                }
-                if ui.button("Clear stats").clicked() {
-                    self.clear_stats();
-                }
-                if ui.button("Motors...").clicked() {
-                    self.show_motors = true;
-                }
-                if self.config_dirty {
+                start |= ui.button("START").clicked();
+                stop |= ui.button("STOP").clicked();
+                zero |= ui.button("ZERO").clicked();
+                clear |= ui.button("Clear stats").clicked();
+                show_motors |= ui.button("Motors...").clicked();
+                if state.config_dirty {
                     ui.colored_label(palette.warning, "motor list changed; open Motors and Apply");
                 }
             });
         });
+        for line in lines {
+            self.send_bus(bus, &line);
+        }
+        if start {
+            self.start();
+        }
+        if stop {
+            self.stop();
+        }
+        if zero {
+            self.zero();
+        }
+        if clear {
+            self.clear_stats();
+        }
+        if show_motors {
+            self.setup_bus = self.view_bus;
+            self.show_motors = true;
+        }
     }
 
     fn metrics_ui(&mut self, ui: &mut egui::Ui) {
         theme::section(ui, "Live metrics", |ui| {
-            let sample = self.latest.clone().unwrap_or_default();
+            let buses: Vec<Bus> = self.enabled.iter().collect();
+            ui.horizontal_wrapped(|ui| {
+                for bus in &buses {
+                    if ui
+                        .selectable_label(self.view_bus == *bus, bus.key())
+                        .clicked()
+                    {
+                        self.view_bus = *bus;
+                    }
+                }
+                if buses.is_empty() {
+                    ui.label("no bus selected");
+                }
+            });
+            ui.add_space(4.0);
+            let bus = self.view_bus;
+            let state = self.state(bus);
+            let sample = state.latest.clone().unwrap_or_default();
             let heard = if sample.running {
                 let period = if sample.count > 16 { 20 } else { 10 };
                 sample.rx / period
@@ -672,15 +901,15 @@ impl GuiApp {
                 ),
                 (
                     "Loop",
-                    if self.closed_loop { "CLOSED" } else { "OPEN" }.to_string(),
+                    if state.closed_loop { "CLOSED" } else { "OPEN" }.to_string(),
                 ),
                 ("Config", format!("v{}", sample.config_version)),
                 (
                     "Open all",
                     format!(
                         "{:.2} {}",
-                        self.open_all,
-                        if self.closed_loop { "" } else { "output" }
+                        state.open_all,
+                        if state.closed_loop { "" } else { "output" }
                     ),
                 ),
             ];
@@ -712,22 +941,24 @@ impl GuiApp {
     }
 
     fn plot_ui(&mut self, ui: &mut egui::Ui) {
-        theme::section(ui, "Speed (last 30 s)", |ui| {
+        let bus = self.view_bus;
+        theme::section(ui, &format!("Speed (last 30 s) - {}", bus.key()), |ui| {
             let palette = theme::Palette::of(ui.visuals());
             ui.label(
                 RichText::new("one line per motor; dashed line is the first motor's target")
                     .color(palette.muted_text),
             );
+            let state = self.state(bus);
             let height = ui.available_height().max(180.0);
-            Plot::new("speed")
+            Plot::new(("speed", bus.number()))
                 .legend(Legend::default())
                 .height(height)
                 .show(ui, |plot_ui| {
-                    for (index, series) in self.history.motors.iter().enumerate() {
+                    for (index, series) in state.history.motors.iter().enumerate() {
                         if series.len() < 2 {
                             continue;
                         }
-                        let name = self
+                        let name = state
                             .motors
                             .get(index)
                             .map(|entry| format!("m{} {}", index + 1, entry.model.info().key))
@@ -741,9 +972,9 @@ impl GuiApp {
                                 .width(1.5),
                         );
                     }
-                    if self.history.target.len() > 1 {
-                        let stride = (self.history.target.len() / 1_000).max(1);
-                        let points: Vec<[f64; 2]> = self
+                    if state.history.target.len() > 1 {
+                        let stride = (state.history.target.len() / 1_000).max(1);
+                        let points: Vec<[f64; 2]> = state
                             .history
                             .target
                             .iter()
@@ -765,18 +996,18 @@ impl GuiApp {
         theme::section(ui, "Motors", |ui| {
             let palette = theme::Palette::of(ui.visuals());
             ui.set_min_height(ui.available_height());
-            let sample = self.latest.clone().unwrap_or_default();
+            let buses: Vec<Bus> = self.enabled.iter().collect();
             egui::ScrollArea::both()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     egui::Grid::new("motor_table")
-                        .num_columns(10)
+                        .num_columns(11)
                         .striped(true)
                         .spacing([5.0, 2.0])
                         .show(ui, |ui| {
                             for heading in [
-                                "#", "Model", "Target", "Actual", "Error", "I", "C", "Age", "Loss",
-                                "Acc",
+                                "Bus", "#", "Model", "Target", "Actual", "Error", "I", "C", "Age",
+                                "Loss", "Acc",
                             ] {
                                 ui.label(
                                     RichText::new(heading)
@@ -786,41 +1017,50 @@ impl GuiApp {
                                 );
                             }
                             ui.end_row();
-                            for (index, entry) in self.motors.iter().enumerate() {
-                                let motor = sample.motors.get(index).copied().unwrap_or_default();
-                                let text = |value: String| {
-                                    RichText::new(value)
-                                        .monospace()
-                                        .size(10.0)
-                                        .color(palette.secondary_text)
-                                };
-                                ui.label(text(format!("{}", index + 1)));
-                                ui.label(text(entry.model.info().key.to_string()));
-                                ui.label(text(format!("{:.1}", motor.target)));
-                                ui.label(text(format!("{:.1}", motor.actual)));
-                                let error = motor.target - motor.actual;
-                                ui.label(text(format!("{error:+.1}")));
-                                ui.label(text(format!("{:.2}", motor.current)));
-                                ui.label(text(format!("{}", motor.temp)));
-                                let age = if sample.running && motor.age != u16::MAX {
-                                    format!("{}", motor.age)
-                                } else {
-                                    "--".into()
-                                };
-                                let age_color = if motor.age > 50 {
-                                    palette.warning
-                                } else {
-                                    palette.secondary_text
-                                };
-                                ui.label(text(age).color(age_color));
-                                let loss = motor.loss as f32 / 10.0;
-                                ui.label(text(format!("{loss:.1} %")).color(if loss > 0.0 {
-                                    palette.warning
-                                } else {
-                                    palette.secondary_text
-                                }));
-                                ui.label(text(format!("{:.0} %", motor.accuracy as f32 / 10.0)));
-                                ui.end_row();
+                            for bus in buses {
+                                let state = self.state(bus);
+                                let sample = state.latest.clone().unwrap_or_default();
+                                for (index, entry) in state.motors.iter().enumerate() {
+                                    let motor =
+                                        sample.motors.get(index).copied().unwrap_or_default();
+                                    let text = |value: String| {
+                                        RichText::new(value)
+                                            .monospace()
+                                            .size(10.0)
+                                            .color(palette.secondary_text)
+                                    };
+                                    ui.label(text(bus.key().to_string()));
+                                    ui.label(text(format!("{}", index + 1)));
+                                    ui.label(text(entry.model.info().key.to_string()));
+                                    ui.label(text(format!("{:.1}", motor.target)));
+                                    ui.label(text(format!("{:.1}", motor.actual)));
+                                    let error = motor.target - motor.actual;
+                                    ui.label(text(format!("{error:+.1}")));
+                                    ui.label(text(format!("{:.2}", motor.current)));
+                                    ui.label(text(format!("{}", motor.temp)));
+                                    let age = if sample.running && motor.age != u16::MAX {
+                                        format!("{}", motor.age)
+                                    } else {
+                                        "--".into()
+                                    };
+                                    let age_color = if motor.age > 50 {
+                                        palette.warning
+                                    } else {
+                                        palette.secondary_text
+                                    };
+                                    ui.label(text(age).color(age_color));
+                                    let loss = motor.loss as f32 / 10.0;
+                                    ui.label(text(format!("{loss:.1} %")).color(if loss > 0.0 {
+                                        palette.warning
+                                    } else {
+                                        palette.secondary_text
+                                    }));
+                                    ui.label(text(format!(
+                                        "{:.0} %",
+                                        motor.accuracy as f32 / 10.0
+                                    )));
+                                    ui.end_row();
+                                }
                             }
                         });
                 });
@@ -887,39 +1127,32 @@ impl GuiApp {
 
     fn motors_ui(&mut self, ui: &mut egui::Ui) {
         let palette = theme::Palette::of(ui.visuals());
+        ui.horizontal(|ui| {
+            for bus in Bus::ALL {
+                if ui
+                    .selectable_label(self.setup_bus == bus, bus.key())
+                    .clicked()
+                {
+                    self.setup_bus = bus;
+                }
+            }
+        });
+        ui.separator();
+
+        let bus = self.setup_bus;
+        let running = self.state(bus).running;
+        let mut add = false;
+        let mut duplicate = false;
+        let mut remove_selected = false;
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Add").clicked() {
-                let id = next_id(&self.motors);
-                self.motors.push(MotorEntry::new(Model::Gm6020, id));
-                self.selected = Some(self.motors.len() - 1);
-                self.config_dirty = true;
-            }
-            if ui.button("Duplicate").clicked()
-                && let Some(index) = self.selected
-                && let Some(entry) = self.motors.get(index).cloned()
-            {
-                let mut copy = entry;
-                copy.can_id = next_id(&self.motors);
-                self.motors.push(copy);
-                self.selected = Some(self.motors.len() - 1);
-                self.config_dirty = true;
-            }
-            if ui.button("Remove").clicked()
-                && let Some(index) = self.selected
-            {
-                self.motors.remove(index);
-                self.selected = if self.motors.is_empty() {
-                    None
-                } else {
-                    Some(index.min(self.motors.len() - 1))
-                };
-                self.config_dirty = true;
-            }
+            add |= ui.button("Add").clicked();
+            duplicate |= ui.button("Duplicate").clicked();
+            remove_selected |= ui.button("Remove").clicked();
             ui.separator();
             if ui.button("Apply config").clicked() {
                 self.apply_config(false);
             }
-            if self.running && !self.demo {
+            if running && !self.demo {
                 ui.colored_label(palette.warning, "Stop before applying.");
             }
             ui.separator();
@@ -932,119 +1165,161 @@ impl GuiApp {
                 self.load_profile();
             }
         });
+        if add {
+            let state = self.state_mut(bus);
+            let id = next_id(&state.motors);
+            let model = allowed_models(bus).next().unwrap_or(Model::Gm6020);
+            state.motors.push(MotorEntry::new(model, id));
+            state.selected = Some(state.motors.len() - 1);
+            state.config_dirty = true;
+        }
+        if duplicate && let Some(index) = self.state(bus).selected {
+            let state = self.state_mut(bus);
+            if let Some(entry) = state.motors.get(index).cloned() {
+                let mut copy = entry;
+                copy.can_id = next_id(&state.motors);
+                state.motors.push(copy);
+                state.selected = Some(state.motors.len() - 1);
+                state.config_dirty = true;
+            }
+        }
+        if remove_selected && let Some(index) = self.state(bus).selected {
+            let state = self.state_mut(bus);
+            state.motors.remove(index);
+            state.selected = if state.motors.is_empty() {
+                None
+            } else {
+                Some(index.min(state.motors.len() - 1))
+            };
+            state.config_dirty = true;
+        }
         ui.separator();
 
         let mut remove = None;
         let mut select = None;
         let mut open_custom = None;
         let mut changed = false;
-        egui::ScrollArea::vertical()
-            .max_height(360.0)
-            .show(ui, |ui| {
-                egui::Grid::new("motor_setup")
-                    .num_columns(8)
-                    .striped(true)
-                    .spacing([8.0, 4.0])
-                    .show(ui, |ui| {
-                        for heading in ["#", "CAN ID", "Model", "Mode", "Target", "Open", "", ""] {
-                            ui.strong(heading);
-                        }
-                        ui.end_row();
-                        for (index, entry) in self.motors.iter_mut().enumerate() {
-                            if ui
-                                .selectable_label(
-                                    self.selected == Some(index),
-                                    format!("{}", index + 1),
-                                )
-                                .clicked()
+        {
+            let state = &mut self.buses[bus.index()];
+            egui::ScrollArea::vertical()
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    egui::Grid::new(("motor_setup", bus.number()))
+                        .num_columns(8)
+                        .striped(true)
+                        .spacing([8.0, 4.0])
+                        .show(ui, |ui| {
+                            for heading in
+                                ["#", "CAN ID", "Model", "Mode", "Target", "Open", "", ""]
                             {
-                                select = Some(index);
-                            }
-                            ui.add(
-                                egui::DragValue::new(&mut entry.can_id)
-                                    .speed(1.0)
-                                    .range(1..=2047),
-                            );
-                            let mut model = entry.model;
-                            egui::ComboBox::from_id_salt(("model", index))
-                                .selected_text(model.info().label)
-                                .width(150.0)
-                                .show_ui(ui, |ui| {
-                                    for candidate in Model::ALL {
-                                        ui.selectable_value(
-                                            &mut model,
-                                            *candidate,
-                                            candidate.info().label,
-                                        );
-                                    }
-                                });
-                            if model != entry.model {
-                                entry.set_model(model);
-                                changed = true;
-                            }
-                            let mut mode = entry.mode;
-                            egui::ComboBox::from_id_salt(("mode", index))
-                                .selected_text(mode.label())
-                                .width(170.0)
-                                .show_ui(ui, |ui| {
-                                    for candidate in entry.model.info().modes {
-                                        ui.selectable_value(
-                                            &mut mode,
-                                            *candidate,
-                                            candidate.label(),
-                                        );
-                                    }
-                                });
-                            if mode != entry.mode {
-                                entry.set_mode(mode);
-                                changed = true;
-                            }
-                            ui.add(
-                                egui::DragValue::new(&mut entry.target)
-                                    .speed(1.0)
-                                    .range(-2000.0..=2000.0),
-                            );
-                            ui.add(
-                                egui::DragValue::new(&mut entry.open)
-                                    .speed(0.01)
-                                    .range(-30.0..=30.0),
-                            );
-                            if entry.model == Model::Custom {
-                                if ui.button("Protocol").clicked() {
-                                    open_custom = Some(index);
-                                }
-                            } else {
-                                ui.label("");
-                            }
-                            if ui.button("Remove").clicked() {
-                                remove = Some(index);
+                                ui.strong(heading);
                             }
                             ui.end_row();
-                        }
-                    });
-            });
-        if let Some(index) = remove {
-            self.motors.remove(index);
-            self.selected = if self.motors.is_empty() {
-                None
-            } else {
-                Some(index.min(self.motors.len() - 1))
-            };
-            self.config_dirty = true;
+                            for (index, entry) in state.motors.iter_mut().enumerate() {
+                                if ui
+                                    .selectable_label(
+                                        state.selected == Some(index),
+                                        format!("{}", index + 1),
+                                    )
+                                    .clicked()
+                                {
+                                    select = Some(index);
+                                }
+                                ui.add(
+                                    egui::DragValue::new(&mut entry.can_id)
+                                        .speed(1.0)
+                                        .range(1..=2047),
+                                );
+                                let mut model = entry.model;
+                                egui::ComboBox::from_id_salt(("model", bus.number(), index))
+                                    .selected_text(model.info().label)
+                                    .width(150.0)
+                                    .show_ui(ui, |ui| {
+                                        for candidate in allowed_models(bus) {
+                                            ui.selectable_value(
+                                                &mut model,
+                                                candidate,
+                                                candidate.info().label,
+                                            );
+                                        }
+                                    });
+                                if model != entry.model {
+                                    entry.set_model(model);
+                                    changed = true;
+                                }
+                                let mut mode = entry.mode;
+                                egui::ComboBox::from_id_salt(("mode", bus.number(), index))
+                                    .selected_text(mode.label())
+                                    .width(170.0)
+                                    .show_ui(ui, |ui| {
+                                        for candidate in allowed_modes(entry.model, bus) {
+                                            ui.selectable_value(
+                                                &mut mode,
+                                                *candidate,
+                                                candidate.label(),
+                                            );
+                                        }
+                                    });
+                                if mode != entry.mode {
+                                    entry.set_mode(mode);
+                                    changed = true;
+                                }
+                                ui.add(
+                                    egui::DragValue::new(&mut entry.target)
+                                        .speed(1.0)
+                                        .range(-2000.0..=2000.0),
+                                );
+                                ui.add(
+                                    egui::DragValue::new(&mut entry.open)
+                                        .speed(0.01)
+                                        .range(-30.0..=30.0),
+                                );
+                                if entry.model == Model::Custom {
+                                    if ui.button("Protocol").clicked() {
+                                        open_custom = Some(index);
+                                    }
+                                } else {
+                                    ui.label("");
+                                }
+                                if ui.button("Remove").clicked() {
+                                    remove = Some(index);
+                                }
+                                ui.end_row();
+                            }
+                        });
+                });
         }
-        if let Some(index) = select {
-            self.selected = Some(index);
+        {
+            let state = self.state_mut(bus);
+            if let Some(index) = remove {
+                state.motors.remove(index);
+                state.selected = if state.motors.is_empty() {
+                    None
+                } else {
+                    Some(index.min(state.motors.len() - 1))
+                };
+                state.config_dirty = true;
+            }
+            if let Some(index) = select {
+                state.selected = Some(index);
+            }
+            if changed {
+                state.config_dirty = true;
+            }
         }
-        if let Some(index) = open_custom {
+        if let Some(index) = open_custom
+            && bus == Bus::Can1
+        {
             self.open_custom_editor(index);
-        }
-        if changed {
-            self.config_dirty = true;
         }
 
         ui.separator();
-        if let Some(index) = self.selected {
-            if let Some(entry) = self.motors.get_mut(index) {
+        let selected = self.state(bus).selected;
+        if selected.is_some() && self.state(bus).config_dirty {
+            ui.colored_label(palette.warning, "motor list changed; apply again");
+        }
+        if let Some(index) = selected {
+            if let Some(entry) = self.buses[bus.index()].motors.get_mut(index) {
                 ui.strong(format!(
                     "Motor {}: {} / {} ({})",
                     index + 1,
@@ -1110,7 +1385,7 @@ impl GuiApp {
     }
 
     fn open_custom_editor(&mut self, index: usize) {
-        let Some(entry) = self.motors.get(index) else {
+        let Some(entry) = self.buses[Bus::Can1.index()].motors.get(index) else {
             return;
         };
         let spec = entry.custom;
@@ -1207,9 +1482,10 @@ impl GuiApp {
         if apply {
             match apply_custom_frames(&mut editor) {
                 Ok(()) => {
-                    if let Some(entry) = self.motors.get_mut(editor.index) {
+                    if let Some(entry) = self.buses[Bus::Can1.index()].motors.get_mut(editor.index)
+                    {
                         entry.custom = editor.spec;
-                        self.config_dirty = true;
+                        self.buses[Bus::Can1.index()].config_dirty = true;
                         self.log(format!(
                             "custom protocol set for motor {}",
                             editor.index + 1
