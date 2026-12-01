@@ -97,6 +97,7 @@ name = "can-bus-firmware"
 version = "0.1.0"
 dependencies = [
  "can-bus-core",
+ "can-frame",
  "cortex-m",
  "cortex-m-rt",
  "defmt 1.2.0",

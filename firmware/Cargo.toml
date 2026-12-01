@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 can-bus-core = { path = "../can-bus-core" }
+can-frame = { path = "../vendor/embedded-kit/can-frame" }
 embassy-time = { version = "0.5", features = ["tick-hz-1_000_000"] }
 
 [target.'cfg(target_os = "none")'.dependencies]

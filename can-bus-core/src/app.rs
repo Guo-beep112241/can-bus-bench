@@ -351,7 +351,9 @@ impl<const SLOTS: usize> App<SLOTS> {
         len
     }
 
-    pub fn start(&mut self, now_us: u64) -> Result<(), StartError> {
+    /// The checks `start` makes, without changing state. The firmware uses it to start every
+    /// enabled bus atomically.
+    pub fn start_check(&self, now_us: u64) -> Result<(), StartError> {
         if self.running {
             return Err(StartError::AlreadyRunning);
         }
@@ -365,6 +367,11 @@ impl<const SLOTS: usize> App<SLOTS> {
         {
             return Err(StartError::MissingFeedback);
         }
+        Ok(())
+    }
+
+    pub fn start(&mut self, now_us: u64) -> Result<(), StartError> {
+        self.start_check(now_us)?;
         self.running = true;
         self.enable_deadline_us = now_us + 1_000_000;
         self.last_enable_us = 0;

@@ -251,6 +251,19 @@ fn telemetry_has_one_field_set_per_configured_motor() {
     assert_eq!(fields[25], "1");
 }
 
+#[test]
+fn a_full_64_slot_telemetry_line_fits_the_firmware_buffer() {
+    let mut app = App::<64>::new(0, Bus::Can1);
+    for index in 1..=64_u16 {
+        let mut config = SlotConfig::new(Model::Dm4340, ControlMode::Mit, index);
+        config.master_id = 0x200 + index;
+        app.add_motor(config, 0).expect("within 64 slots");
+    }
+    let mut out = can_bus_core::telemetry::TextBuf::<4608>::new();
+    app.write_telemetry(1_000, 0, 0, 0, 0, false, false, false, &mut out)
+        .expect("a full CAN1 line fits the firmware buffer");
+}
+
 fn gm_reply(id: u16) -> Frame {
     let rpm = 100_i16;
     let current = 5_461_i16;
