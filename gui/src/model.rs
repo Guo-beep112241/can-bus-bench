@@ -24,7 +24,7 @@ pub const MOTOR_FIELDS: [&str; 10] = [
     "state",
 ];
 
-pub const GLOBAL_FIELDS: [&str; 24] = [
+pub const GLOBAL_FIELDS: [&str; 25] = [
     "seq",
     "t_ms",
     "config",
@@ -49,6 +49,7 @@ pub const GLOBAL_FIELDS: [&str; 24] = [
     "bus_off",
     "error_passive",
     "error_warning",
+    "bus",
 ];
 
 #[derive(Clone)]
@@ -226,6 +227,7 @@ pub struct MotorSample {
 
 #[derive(Clone, Default)]
 pub struct Sample {
+    pub bus: Bus,
     pub seq: u64,
     pub t_ms: u64,
     pub config_version: u32,
@@ -260,14 +262,24 @@ impl Sample {
             return Err("not a $S sample".into());
         }
         let count = parse_usize(fields[4])?;
-        if fields.len() != 25 + count * 10 {
+        let legacy_len = 25 + count * 10;
+        let tagged_len = 26 + count * 10;
+        let (bus, motor_base) = if fields.len() == tagged_len {
+            let token = fields[25];
+            let bus = Bus::from_token(token)
+                .ok_or_else(|| format!("sample has unknown bus {token:?}"))?;
+            (bus, 26)
+        } else if fields.len() == legacy_len {
+            // A v1 firmware line: one CAN1 bus and no bus field.
+            (Bus::Can1, 25)
+        } else {
             return Err(format!(
-                "sample has {} fields, expected {}",
-                fields.len(),
-                25 + count * 10
+                "sample has {} fields, expected {legacy_len} or {tagged_len}",
+                fields.len()
             ));
-        }
+        };
         let mut sample = Self {
+            bus,
             seq: parse_u64(fields[1])?,
             t_ms: parse_u64(fields[2])?,
             config_version: parse_u32(fields[3])?,
@@ -295,7 +307,7 @@ impl Sample {
             motors: Vec::with_capacity(count),
         };
         for index in 0..count {
-            let base = 25 + index * 10;
+            let base = motor_base + index * 10;
             sample.motors.push(MotorSample {
                 target: parse_f32(fields[base])?,
                 actual: parse_f32(fields[base + 1])?,
@@ -605,7 +617,7 @@ impl CsvLog {
         use std::io::Write;
         write!(
             self.file,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             sample.seq,
             sample.t_ms,
             sample.config_version,
@@ -630,6 +642,7 @@ impl CsvLog {
             u8::from(sample.bus_off),
             u8::from(sample.error_passive),
             u8::from(sample.error_warning),
+            sample.bus.number(),
         )
         .map_err(|error| error.to_string())?;
         for motor in &sample.motors {
@@ -677,11 +690,24 @@ mod tests {
             line.push_str(",100.0,99.0,0.5,0.2,35,2,1,990,1.0,1");
         }
         let sample = Sample::parse(&line).expect("the line matches the firmware format");
+        assert_eq!(sample.bus, Bus::Can1);
         assert_eq!(sample.count, 2);
         assert!(sample.running);
         assert_eq!(sample.motors.len(), 2);
         assert!((sample.motors[0].actual - 99.0).abs() < 0.001);
         assert_eq!(sample.motors[1].loss, 1);
+    }
+
+    #[test]
+    fn a_tagged_telemetry_line_reports_its_bus() {
+        let mut line =
+            String::from("$S,1,1000,1,2,1,640,655,2,0,20,0,1040,210,0,3,0,2,6000,0,0,0,0,0,0,2");
+        for _ in 0..2 {
+            line.push_str(",100.0,99.0,0.5,0.2,35,2,1,990,1.0,1");
+        }
+        let sample = Sample::parse(&line).expect("the tagged line matches the format");
+        assert_eq!(sample.bus, Bus::Can2);
+        assert_eq!(sample.motors.len(), 2);
     }
 
     #[test]

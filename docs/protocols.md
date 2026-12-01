@@ -132,10 +132,11 @@ notices with `#`.
 Telemetry is one line per sample:
 
 ```text
-$S,seq,t_ms,cfg,count,running,load,attempt,tx_ok,tx_fail,rx,budget,dt_max_us,work_max_us,overruns,total_loss_permille,telemetry_drop,total_lost,total_expected,tec,rec,lec,bus_off,error_passive,error_warning,target,actual,current,torque,temp,age,loss,accuracy,mae,state,...
+$S,seq,t_ms,cfg,count,running,load,attempt,tx_ok,tx_fail,rx,budget,dt_max_us,work_max_us,overruns,total_loss_permille,telemetry_drop,total_lost,total_expected,tec,rec,lec,bus_off,error_passive,error_warning,bus,target,actual,current,torque,temp,age,loss,accuracy,mae,state,...
 ```
 
-There are 24 fields after `$S`, then ten per configured motor in slot order:
+There are 25 fields after `$S`; `bus` is 1, 2 or 3. Then ten fields per configured motor in
+slot order. A parser may also accept the older 24-field form and treat it as CAN1:
 
 | Motor field | Unit |
 |---|---|

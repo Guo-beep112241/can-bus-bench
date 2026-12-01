@@ -246,8 +246,9 @@ fn telemetry_has_one_field_set_per_configured_motor() {
     let mut out = can_bus_core::telemetry::TextBuf::<2048>::new();
     app.write_telemetry(1_000, 0, 0, 0, 0, false, false, false, &mut out)
         .expect("the sample fits");
-    let fields = out.as_str().expect("ASCII").split(',').count();
-    assert_eq!(fields, 1 + 24 + 10);
+    let fields: Vec<&str> = out.as_str().expect("ASCII").split(',').collect();
+    assert_eq!(fields.len(), 1 + 25 + 10);
+    assert_eq!(fields[25], "1");
 }
 
 fn gm_reply(id: u16) -> Frame {

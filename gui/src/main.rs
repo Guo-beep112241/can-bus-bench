@@ -5,6 +5,7 @@ mod model;
 mod serial;
 mod theme;
 
+use can_bus_core::Bus;
 use can_bus_core::catalog::{ControlMode, Family, Model};
 use can_bus_core::protocol::custom::{CustomSpec, Endian, FieldKind, FieldType, Quantity};
 use eframe::egui::{self, RichText};
@@ -378,6 +379,7 @@ impl GuiApp {
         }
         let t = t_ms as f32 / 1000.0;
         let mut sample = Sample {
+            bus: Bus::Can1,
             seq: t_ms / 20,
             t_ms,
             config_version: 1,

@@ -624,7 +624,7 @@ impl<const SLOTS: usize> App<SLOTS> {
 
         write!(
             out,
-            "$S,{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "$S,{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             self.seq,
             now_us / 1000,
             self.config_version,
@@ -649,6 +649,7 @@ impl<const SLOTS: usize> App<SLOTS> {
             u8::from(bus_off),
             u8::from(error_passive),
             u8::from(error_warning),
+            self.bus.number(),
         )?;
         for slot in self.slots[..self.count].iter().flatten() {
             let feedback = slot.driver.feedback(now_us);
