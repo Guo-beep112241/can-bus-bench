@@ -86,22 +86,22 @@ pub(crate) fn use_id(item: Use) -> u16 {
 }
 
 pub(crate) fn same_use(a: Use, b: Use) -> bool {
+    if use_id(a) != use_id(b) {
+        return false;
+    }
     match (a, b) {
-        (Use::Frame { id: id_a, .. }, Use::Frame { id: id_b, .. }) => id_a == id_b,
-        (
-            Use::Slot {
-                id: id_a,
-                slot: slot_a,
-                ..
-            },
-            Use::Slot {
-                id: id_b,
-                slot: slot_b,
-                ..
-            },
-        ) => id_a == id_b && slot_a == slot_b,
-        (Use::FdFrame { id: id_a }, Use::FdFrame { id: id_b }) => id_a == id_b,
-        _ => false,
+        (Use::Slot { slot: slot_a, .. }, Use::Slot { slot: slot_b, .. }) => slot_a == slot_b,
+        // Every other pair on one ID is a conflict: a frame and a slot, a classic frame and an FD
+        // frame, or two frames.
+        _ => true,
+    }
+}
+
+/// Whether this use's device survives an FD frame crossing its bus.
+pub(crate) fn use_is_fd_tolerant(item: Use) -> bool {
+    match item {
+        Use::Frame { fd_tolerant, .. } | Use::Slot { fd_tolerant, .. } => fd_tolerant,
+        Use::FdFrame { .. } => true,
     }
 }
 

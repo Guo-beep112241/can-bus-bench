@@ -378,6 +378,10 @@ fn config_error(out: &mut TextBuf<BUFFER>, error: ConfigError) {
         ConfigError::TooManyMotors => notice(out, "no free motor slot"),
         ConfigError::Empty => notice(out, "no motors configured"),
         ConfigError::MissingFeedback => notice(out, "missing feedback"),
+        ConfigError::NotFdCapable => notice(out, "this model is not confirmed for CAN FD"),
+        ConfigError::ModeNotFdCapable => {
+            notice(out, "this mode is not available on CAN FD buses");
+        }
     }
 }
 

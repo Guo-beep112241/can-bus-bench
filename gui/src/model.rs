@@ -1,13 +1,13 @@
 //! The GUI's own copies of a motor configuration and a telemetry sample. The wire formats stay in
 //! `can-bus-core`; this module only turns them into something the UI and a JSON profile can hold.
 
-use can_bus_core::App;
 use can_bus_core::catalog::{ControlMode, Model};
 use can_bus_core::pid::Gains;
 use can_bus_core::protocol::custom::{
     CUSTOM_SPEC_LEN, CustomSpec, Endian, FieldKind, FieldType, Quantity,
 };
 use can_bus_core::slots::{ConfigError, SlotConfig};
+use can_bus_core::{App, Bus};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -178,7 +178,7 @@ pub fn validate_entries(entries: &[MotorEntry]) -> Result<(), String> {
             can_bus_core::MAX_MOTORS
         ));
     }
-    let mut app = App::new(0);
+    let mut app = App::<64>::new(0, Bus::Can1);
     for (index, entry) in entries.iter().enumerate() {
         app.add_motor(entry.config(), 0).map_err(|error| {
             format!(
@@ -205,6 +205,8 @@ pub fn config_error(error: ConfigError) -> String {
         ConfigError::TooManyMotors => "no free motor slot".into(),
         ConfigError::Empty => "no motors configured".into(),
         ConfigError::MissingFeedback => "missing feedback".into(),
+        ConfigError::NotFdCapable => "this model is not confirmed for CAN FD".into(),
+        ConfigError::ModeNotFdCapable => "this mode is not available on CAN FD buses".into(),
     }
 }
 

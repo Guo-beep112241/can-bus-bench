@@ -1,6 +1,8 @@
 //! Motor models and the control modes each one offers. Ranges here are the protocol's, not the
 //! driver's thermal limit: the test's per-motor output limit starts below them.
 
+use crate::bus::BusKind;
+
 /// The vendor family, which decides how a mode becomes a frame.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Family {
@@ -108,6 +110,14 @@ const DM_MODES: &[ControlMode] = &[
     ControlMode::Velocity,
     ControlMode::ForcePosition,
     ControlMode::DmMultiCurrent,
+];
+/// The DAMIAO modes with a documented CAN FD layout. One-to-four current uses a shared classic
+/// frame and is experimental, so it stays off the FD buses.
+const FD_DM_MODES: &[ControlMode] = &[
+    ControlMode::Mit,
+    ControlMode::PositionVelocity,
+    ControlMode::Velocity,
+    ControlMode::ForcePosition,
 ];
 const LK_MODES: &[ControlMode] = &[
     ControlMode::Torque,
@@ -289,6 +299,34 @@ impl Model {
             Some(OutputKind::Mit) | Some(OutputKind::Hybrid) => info.torque_max_nm * 0.2,
             Some(OutputKind::Power) => 0.2,
             _ => 0.0,
+        }
+    }
+
+    /// Whether the vendor documents this model as CAN FD capable. The seven DAMIAO J models are
+    /// confirmed by their official selection material; DJI, LingKong and custom motors are not.
+    pub const fn supports_fd(self) -> bool {
+        matches!(
+            self,
+            Self::Dm4310
+                | Self::Dm4310P
+                | Self::Dm4340
+                | Self::Dm4340P
+                | Self::Dm6248P
+                | Self::Dm8009
+                | Self::Dm8009P
+        )
+    }
+
+    /// The modes with a documented CAN FD layout; empty when the model is classic only.
+    pub const fn fd_modes(self) -> &'static [ControlMode] {
+        if self.supports_fd() { FD_DM_MODES } else { &[] }
+    }
+
+    /// The modes available on a bus of this kind.
+    pub const fn modes_for(self, kind: BusKind) -> &'static [ControlMode] {
+        match kind {
+            BusKind::Classic => self.info().modes,
+            BusKind::Fd => self.fd_modes(),
         }
     }
 }

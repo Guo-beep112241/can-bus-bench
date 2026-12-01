@@ -1,5 +1,6 @@
 //! A motor's configuration, and the checks a mixed bus must pass before it runs.
 
+use crate::bus::BusKind;
 use crate::catalog::{ControlMode, Model, OutputKind};
 use crate::pid::Gains;
 use crate::protocol::custom::CustomSpec;
@@ -27,6 +28,23 @@ pub struct SlotConfig {
     pub custom: CustomSpec,
 }
 
+/// The part of a configuration the running loop keeps for every slot.
+///
+/// `SlotConfig` carries the custom descriptor for `CFG ADD`; the driver already owns its copy of
+/// that descriptor, so the slot table stores only the fields `step` and the admin commands read.
+#[derive(Clone, Copy)]
+pub struct SlotSettings {
+    pub model: Model,
+    pub mode: ControlMode,
+    pub can_id: u16,
+    pub output_kind: OutputKind,
+    /// `SlotConfig::effective_limit`, resolved when the motor is added.
+    pub output_max: f32,
+    pub gains: Gains,
+    pub mit_kp: f32,
+    pub mit_kd: f32,
+}
+
 /// Why a configuration cannot be used. Each variant names the field to correct.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ConfigError {
@@ -44,6 +62,10 @@ pub enum ConfigError {
     TooManyMotors,
     Empty,
     MissingFeedback,
+    /// The model has no documented CAN FD layout.
+    NotFdCapable,
+    /// The model offers the mode, but not on a CAN FD bus.
+    ModeNotFdCapable,
 }
 
 impl SlotConfig {
@@ -139,6 +161,34 @@ impl SlotConfig {
             return Err(ConfigError::InvalidRange);
         }
         Ok(())
+    }
+
+    /// `validate`, plus the restrictions of running this motor on a classic or FD bus.
+    pub fn validate_for_bus(&self, kind: BusKind) -> Result<(), ConfigError> {
+        self.validate()?;
+        if kind.is_fd() {
+            if !self.model.supports_fd() {
+                return Err(ConfigError::NotFdCapable);
+            }
+            if !self.model.fd_modes().contains(&self.mode) {
+                return Err(ConfigError::ModeNotFdCapable);
+            }
+        }
+        Ok(())
+    }
+
+    /// The fields the slot table keeps after the driver is built.
+    pub fn settings(&self) -> SlotSettings {
+        SlotSettings {
+            model: self.model,
+            mode: self.mode,
+            can_id: self.can_id,
+            output_kind: self.output_kind(),
+            output_max: self.effective_limit(),
+            gains: self.gains,
+            mit_kp: self.mit_kp,
+            mit_kd: self.mit_kd,
+        }
     }
 
     /// What the speed loop drives for this slot.

@@ -1,10 +1,11 @@
 //! The test loop shared by the firmware and its host tests: a slot table, the frame grouping that
 //! lets mixed motors share one bus, a speed loop per motor, and the counters the GUI displays.
 
+use crate::bus::Bus;
 use crate::catalog::{Command, ControlMode, OutputKind};
 use crate::pid::SpeedPid;
 use crate::protocol::{Driver, Feedback};
-use crate::slots::{ConfigError, SlotConfig};
+use crate::slots::{ConfigError, SlotConfig, SlotSettings};
 use crate::stats::{BusStats, MotorStats};
 use can_frame::Frame;
 use core::f32::consts::TAU;
@@ -69,7 +70,7 @@ pub enum StartError {
 }
 
 pub struct Slot {
-    pub config: SlotConfig,
+    pub config: SlotSettings,
     driver: Driver,
     pub pid: SpeedPid,
     pub target_rpm: f32,
@@ -102,14 +103,15 @@ impl Slot {
     }
 }
 
-pub struct App {
-    slots: [Option<Slot>; MAX_MOTORS],
+pub struct App<const SLOTS: usize = MAX_MOTORS> {
+    slots: [Option<Slot>; SLOTS],
     count: usize,
+    pub bus: Bus,
     pub running: bool,
     pub closed_loop: bool,
     pub open_output: f32,
     pub config_version: u32,
-    pub bus: BusStats,
+    pub stats: BusStats,
     pub seq: u32,
     last_command_us: u64,
     last_any_fresh_us: u64,
@@ -124,16 +126,17 @@ pub struct App {
     total_received: u64,
 }
 
-impl App {
-    pub fn new(now_us: u64) -> Self {
+impl<const SLOTS: usize> App<SLOTS> {
+    pub fn new(now_us: u64, bus: Bus) -> Self {
         Self {
             slots: core::array::from_fn(|_| None),
             count: 0,
+            bus,
             running: false,
             closed_loop: true,
             open_output: 0.0,
             config_version: 0,
-            bus: BusStats::new(now_us),
+            stats: BusStats::new(now_us, bus.kind()),
             seq: 0,
             last_command_us: now_us,
             last_any_fresh_us: 0,
@@ -153,6 +156,10 @@ impl App {
         self.count
     }
 
+    pub const fn capacity(&self) -> usize {
+        SLOTS
+    }
+
     pub fn slot(&self, index: usize) -> Option<&Slot> {
         self.slots.get(index)?.as_ref()
     }
@@ -161,15 +168,15 @@ impl App {
         self.slots.get_mut(index)?.as_mut()
     }
 
-    pub fn config(&self, index: usize) -> Option<&SlotConfig> {
+    pub fn config(&self, index: usize) -> Option<&SlotSettings> {
         self.slot(index).map(|slot| &slot.config)
     }
 
     pub fn add_motor(&mut self, config: SlotConfig, now_us: u64) -> Result<usize, ConfigError> {
-        if self.count == MAX_MOTORS {
+        if self.count == SLOTS {
             return Err(ConfigError::TooManyMotors);
         }
-        config.validate()?;
+        config.validate_for_bus(self.bus.kind())?;
         let Some(driver) = Driver::new(
             config.model,
             Duration::from_millis(FEEDBACK_TIMEOUT_MS),
@@ -178,6 +185,14 @@ impl App {
             return Err(ConfigError::UnsupportedMode);
         };
         let uses = driver.uses();
+        if self.bus.kind().is_fd()
+            && uses
+                .as_slice()
+                .iter()
+                .any(|used| !crate::protocol::use_is_fd_tolerant(*used))
+        {
+            return Err(ConfigError::NotFdCapable);
+        }
         for (index, used) in uses.as_slice().iter().enumerate() {
             if uses.as_slice()[index + 1..]
                 .iter()
@@ -200,10 +215,11 @@ impl App {
             }
         }
         let index = self.count;
-        let mut pid = SpeedPid::new(config.gains, config.effective_limit());
+        let settings = config.settings();
+        let mut pid = SpeedPid::new(settings.gains, settings.output_max);
         pid.reset();
         self.slots[index] = Some(Slot {
-            config,
+            config: settings,
             driver,
             pid,
             target_rpm: 0.0,
@@ -263,7 +279,7 @@ impl App {
 
     pub fn set_open(&mut self, index: usize, value: f32) {
         if let Some(slot) = self.slot_mut(index) {
-            let limit = slot.config.effective_limit();
+            let limit = slot.config.output_max;
             slot.open_output = if value.is_finite() {
                 value.clamp(-limit, limit)
             } else {
@@ -358,7 +374,7 @@ impl App {
         self.last_any_fresh_us = now_us;
         self.total_expected = 0;
         self.total_received = 0;
-        self.bus = BusStats::new(now_us);
+        self.stats = BusStats::new(now_us, self.bus.kind());
         for index in 0..self.count {
             let measured = self.slots[index]
                 .as_ref()
@@ -366,7 +382,7 @@ impl App {
                 .map_or(0.0, |feedback| rad_s_to_rpm(feedback.velocity_rad_s));
             if let Some(slot) = self.slots[index].as_mut() {
                 slot.pid.set_gains(slot.config.gains);
-                slot.pid.set_limit(slot.config.effective_limit());
+                slot.pid.set_limit(slot.config.output_max);
                 slot.pid.reset();
                 slot.commanded_rpm = measured;
                 slot.ramp_rad = slot
@@ -401,7 +417,7 @@ impl App {
         }
         self.total_expected = 0;
         self.total_received = 0;
-        self.bus = BusStats::new(now_us);
+        self.stats = BusStats::new(now_us, self.bus.kind());
         self.telemetry_drop = 0;
         for slot in self.slots[..self.count].iter_mut().flatten() {
             slot.stats = MotorStats::default();
@@ -423,17 +439,17 @@ impl App {
         }
         if claimed {
             self.last_any_fresh_us = now_us;
-            self.bus.note_rx();
+            self.stats.note_rx();
         }
         claimed
     }
 
     pub fn note_tx(&mut self, accepted: bool) {
-        self.bus.note_tx(accepted);
+        self.stats.note_tx(accepted);
     }
 
     pub fn note_work(&mut self, dt_us: u32, work_us: u32) {
-        self.bus.note_timing(dt_us, work_us);
+        self.stats.note_timing(dt_us, work_us);
     }
 
     pub fn step(&mut self, now_us: u64, dt_us: u32, queue: &mut FrameQueue) {
@@ -493,7 +509,7 @@ impl App {
                 feedback.map_or(0.0, |feedback| rad_s_to_rpm(feedback.velocity_rad_s));
             let target_rpm = slot.target_rpm;
             let target_rad_s = rpm_to_rad_s(target_rpm);
-            let kind = slot.config.output_kind();
+            let kind = slot.config.output_kind;
             let Some(command) = command_for(
                 slot,
                 kind,
@@ -535,7 +551,7 @@ impl App {
     fn send_zeros(&self, queue: &mut FrameQueue) {
         let mut groups = [SharedGroup::new(); MAX_GROUPS];
         for slot in self.slots[..self.count].iter().flatten() {
-            let command = match slot.config.output_kind() {
+            let command = match slot.config.output_kind {
                 OutputKind::Current => Command::Current(0.0),
                 OutputKind::Voltage => Command::Voltage(0.0),
                 OutputKind::Torque => Command::Torque(0.0),
@@ -582,7 +598,7 @@ impl App {
         error_warning: bool,
         out: &mut impl Write,
     ) -> core::fmt::Result {
-        let (load, attempt) = self.bus.load_permille(now_us);
+        let (load, attempt) = self.stats.load_permille(now_us);
         let mut lost_now = 0u64;
         let mut expected_now = 0u64;
         for slot in self.slots[..self.count].iter_mut().flatten() {
@@ -616,13 +632,13 @@ impl App {
             u8::from(self.running),
             load,
             attempt,
-            self.bus.tx_ok_window,
-            self.bus.tx_fail_window,
-            self.bus.rx_window,
+            self.stats.tx_ok_window,
+            self.stats.tx_fail_window,
+            self.stats.rx_window,
             budget,
-            self.bus.dt_max_us,
-            self.bus.work_max_us,
-            self.bus.loop_overruns,
+            self.stats.dt_max_us,
+            self.stats.work_max_us,
+            self.stats.loop_overruns,
             total_loss,
             self.telemetry_drop,
             total_lost,
@@ -658,7 +674,7 @@ impl App {
             )?;
         }
         self.seq = self.seq.wrapping_add(1);
-        self.bus.reset_window(now_us);
+        self.stats.reset_window(now_us);
         for slot in self.slots[..self.count].iter_mut().flatten() {
             slot.stats.reset_window();
         }
@@ -677,7 +693,7 @@ fn command_for(
     closed_loop: bool,
 ) -> Option<Command> {
     let target_rpm = slot.target_rpm;
-    let limit = slot.config.effective_limit();
+    let limit = slot.config.output_max;
     if feedback.is_none() {
         match kind {
             OutputKind::Position | OutputKind::Hybrid => return None,

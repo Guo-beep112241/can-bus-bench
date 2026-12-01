@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 pub mod app;
+pub mod bus;
 pub mod catalog;
 pub mod pid;
 pub mod protocol;
@@ -23,8 +24,9 @@ pub mod stats;
 pub mod telemetry;
 
 pub use app::{App, FrameQueue, MAX_MOTORS, StartError};
+pub use bus::{Bus, BusKind, BusMask, to_classic, to_fd};
 pub use catalog::Command;
 pub use catalog::{ControlMode, Family, Model, ModelInfo, OutputKind};
 pub use pid::{Gains, SpeedPid};
 pub use protocol::{CommandFrame, Driver, Feedback};
-pub use slots::{ConfigError, SlotConfig};
+pub use slots::{ConfigError, SlotConfig, SlotSettings};

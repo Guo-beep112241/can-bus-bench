@@ -1,10 +1,12 @@
 //! Frame vectors from the manuals, and the bus rules a mixed slot table must enforce.
 
+use can_bus_core::bus::{BusKind, to_classic, to_fd};
 use can_bus_core::catalog::{Command, ControlMode, Model};
 use can_bus_core::protocol::{CommandFrame, CustomSpec, Driver};
 use can_bus_core::slots::{ConfigError, SlotConfig};
-use can_bus_core::{App, FrameQueue};
-use can_frame::Frame;
+use can_bus_core::stats::BusStats;
+use can_bus_core::{App, Bus, FrameQueue};
+use can_frame::{FdFrame, Frame};
 use embassy_time::Duration;
 
 fn driver(config: &SlotConfig) -> Driver {
@@ -198,7 +200,7 @@ fn a_custom_descriptor_round_trips_and_commands_its_scaled_value() {
 
 #[test]
 fn a_gm6020_and_an_m3508_cannot_share_the_feedback_id_they_would_use() {
-    let mut app = App::new(0);
+    let mut app = App::<64>::new(0, Bus::Can1);
     app.add_motor(SlotConfig::new(Model::Gm6020, ControlMode::Current, 1), 0)
         .expect("the first motor");
     let error = app
@@ -209,7 +211,7 @@ fn a_gm6020_and_an_m3508_cannot_share_the_feedback_id_they_would_use() {
 
 #[test]
 fn two_gm6020s_cannot_fill_one_slot_of_the_same_command_frame() {
-    let mut app = App::new(0);
+    let mut app = App::<64>::new(0, Bus::Can1);
     app.add_motor(SlotConfig::new(Model::Gm6020, ControlMode::Current, 1), 0)
         .expect("the first motor");
     let error = app
@@ -220,7 +222,7 @@ fn two_gm6020s_cannot_fill_one_slot_of_the_same_command_frame() {
 
 #[test]
 fn a_mixed_slot_table_sends_each_shared_frame_once_per_tick() {
-    let mut app = App::new(0);
+    let mut app = App::<64>::new(0, Bus::Can1);
     app.add_motor(SlotConfig::new(Model::Gm6020, ControlMode::Current, 1), 0)
         .expect("a GM6020");
     app.add_motor(SlotConfig::new(Model::DjiM3508, ControlMode::Current, 2), 0)
@@ -237,7 +239,7 @@ fn a_mixed_slot_table_sends_each_shared_frame_once_per_tick() {
 
 #[test]
 fn telemetry_has_one_field_set_per_configured_motor() {
-    let mut app = App::new(0);
+    let mut app = App::<64>::new(0, Bus::Can1);
     app.add_motor(SlotConfig::new(Model::Gm6020, ControlMode::Current, 1), 0)
         .expect("a GM6020");
     app.receive(&gm_reply(1), 1_000);
@@ -270,7 +272,7 @@ fn m3508_reply(id: u16) -> Frame {
 
 #[test]
 fn a_speed_mode_motor_gets_zero_not_its_target_when_feedback_goes_missing() {
-    let mut app = App::new(0);
+    let mut app = App::<64>::new(0, Bus::Can1);
     app.add_motor(SlotConfig::new(Model::LkMg4010, ControlMode::Speed, 1), 0)
         .expect("an LK motor");
     app.receive(&lk_reply(1, 0x9C, 100), 1_000);
@@ -293,7 +295,7 @@ fn a_speed_mode_motor_gets_zero_not_its_target_when_feedback_goes_missing() {
 fn a_position_mode_motor_gets_no_setpoint_when_feedback_goes_missing() {
     let mut config = SlotConfig::new(Model::Dm4310, ControlMode::PositionVelocity, 1);
     config.master_id = 2;
-    let mut app = App::new(0);
+    let mut app = App::<64>::new(0, Bus::Can1);
     app.add_motor(config, 0).expect("a DAMIAO motor");
     app.receive(&dm_reply(2), 1_000);
     app.start(2_000).expect("feedback arrived");
@@ -315,4 +317,126 @@ fn lk_reply(id: u16, command: u8, speed_dps: i16) -> Frame {
 
 fn dm_reply(master_id: u16) -> Frame {
     Frame::from_array(master_id, [0x11, 0x7F, 0xFF, 0x80, 0x08, 0x00, 30, 30])
+}
+
+const FD_MODELS: [Model; 7] = [
+    Model::Dm4310,
+    Model::Dm4310P,
+    Model::Dm4340,
+    Model::Dm4340P,
+    Model::Dm6248P,
+    Model::Dm8009,
+    Model::Dm8009P,
+];
+
+#[test]
+fn only_the_confirmed_damiao_models_are_fd_capable() {
+    for model in Model::ALL {
+        assert_eq!(
+            model.supports_fd(),
+            FD_MODELS.contains(model),
+            "{} FD capability",
+            model.info().key
+        );
+    }
+}
+
+#[test]
+fn fd_modes_exclude_the_shared_one_to_four_current_mode() {
+    assert_eq!(
+        Model::Dm4340.fd_modes(),
+        &[
+            ControlMode::Mit,
+            ControlMode::PositionVelocity,
+            ControlMode::Velocity,
+            ControlMode::ForcePosition,
+        ]
+    );
+    assert!(
+        !Model::Dm4340
+            .fd_modes()
+            .contains(&ControlMode::DmMultiCurrent)
+    );
+    assert!(Model::Gm6020.fd_modes().is_empty());
+}
+
+#[test]
+fn an_fd_app_rejects_classic_motors_and_shared_current() {
+    let mut app = App::<32>::new(0, Bus::Can2);
+    let error = app
+        .add_motor(SlotConfig::new(Model::Gm6020, ControlMode::Current, 1), 0)
+        .expect_err("DJI is not FD capable");
+    assert_eq!(error, ConfigError::NotFdCapable);
+
+    let mut config = SlotConfig::new(Model::Dm4340, ControlMode::DmMultiCurrent, 1);
+    config.master_id = 2;
+    let error = app
+        .add_motor(config, 0)
+        .expect_err("one-to-four current has no FD layout");
+    assert_eq!(error, ConfigError::ModeNotFdCapable);
+}
+
+#[test]
+fn an_fd_app_accepts_a_whitelisted_damiao_motor() {
+    let mut app = App::<32>::new(0, Bus::Can2);
+    let mut config = SlotConfig::new(Model::Dm4340, ControlMode::Mit, 1);
+    config.master_id = 2;
+    app.add_motor(config, 0).expect("DM4340 MIT is FD capable");
+}
+
+#[test]
+fn the_same_id_may_be_reused_on_a_different_bus() {
+    let mut can1 = App::<64>::new(0, Bus::Can1);
+    let mut can2 = App::<32>::new(0, Bus::Can2);
+    let mut first = SlotConfig::new(Model::Dm4340, ControlMode::Mit, 1);
+    first.master_id = 2;
+    let second = first;
+    can1.add_motor(first, 0).expect("CAN1");
+    can2.add_motor(second, 0)
+        .expect("CAN2 has its own slot table");
+}
+
+#[test]
+fn each_app_holds_only_its_own_slot_count() {
+    let mut small = App::<32>::new(0, Bus::Can2);
+    for index in 1..=32_u16 {
+        let mut config = SlotConfig::new(Model::Dm4340, ControlMode::Mit, index);
+        config.master_id = 0x100 + index;
+        small.add_motor(config, 0).expect("within 32 slots");
+    }
+    let mut extra = SlotConfig::new(Model::Dm4340, ControlMode::Mit, 33);
+    extra.master_id = 0x121;
+    assert_eq!(
+        small.add_motor(extra, 0).expect_err("the 33rd slot"),
+        ConfigError::TooManyMotors
+    );
+
+    let mut large = App::<64>::new(0, Bus::Can1);
+    for index in 1..=64_u16 {
+        let mut config = SlotConfig::new(Model::Dm4340, ControlMode::Mit, index);
+        config.master_id = 0x200 + index;
+        large.add_motor(config, 0).expect("within 64 slots");
+    }
+}
+
+#[test]
+fn fd_load_uses_the_faster_data_phase() {
+    let mut classic = BusStats::new(0, BusKind::Classic);
+    let mut fd = BusStats::new(0, BusKind::Fd);
+    classic.note_tx(true);
+    fd.note_tx(true);
+    assert_eq!(classic.load_permille(1_000), (120, 120));
+    assert_eq!(fd.load_permille(1_000), (60, 60));
+}
+
+#[test]
+fn fd_conversion_keeps_eight_byte_payloads_and_rejects_long_ones() {
+    let frame = Frame::from_array(0x201, [1, 2, 3, 4, 5, 6, 7, 8]);
+    let fd = to_fd(&frame).expect("eight bytes are a valid FD length");
+    let back = to_classic(&fd).expect("eight bytes fit the classic protocol");
+    assert_eq!(back.id(), frame.id());
+    assert_eq!(back.data(), frame.data());
+
+    let long = FdFrame::new(0x201, &[0; 12]).expect("12 bytes is a valid FD length");
+    assert!(to_classic(&long).is_none());
 }

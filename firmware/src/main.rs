@@ -8,7 +8,7 @@
 mod console;
 
 use can_bus_core::telemetry::TextBuf;
-use can_bus_core::{App, FrameQueue, MAX_MOTORS};
+use can_bus_core::{App, Bus, FrameQueue, MAX_MOTORS};
 use dm_mc02::Usb;
 use embassy_executor::Spawner;
 use embassy_stm32::pac;
@@ -32,7 +32,7 @@ static USB_CONFIG_DESCRIPTOR: StaticCell<[u8; 256]> = StaticCell::new();
 static USB_BOS_DESCRIPTOR: StaticCell<[u8; 256]> = StaticCell::new();
 static USB_CONTROL: StaticCell<[u8; 64]> = StaticCell::new();
 static USB_CDC_STATE: StaticCell<State> = StaticCell::new();
-static APP: StaticCell<App> = StaticCell::new();
+static APP: StaticCell<App<64>> = StaticCell::new();
 static CONSOLE: StaticCell<TextBuf<CONSOLE_BITS>> = StaticCell::new();
 static TELEMETRY: StaticCell<TextBuf<TELEMETRY_BITS>> = StaticCell::new();
 
@@ -174,7 +174,7 @@ async fn main(spawner: Spawner) {
     spawner.spawn(usb_out(usb_tx).unwrap());
     spawner.spawn(usb_closed(usb_control).unwrap());
 
-    let app = APP.init(App::new(Instant::now().as_micros()));
+    let app = APP.init(App::<64>::new(Instant::now().as_micros(), Bus::Can1));
     let console = CONSOLE.init(TextBuf::new());
     let telemetry = TELEMETRY.init(TextBuf::new());
     let mut queue = FrameQueue::new();

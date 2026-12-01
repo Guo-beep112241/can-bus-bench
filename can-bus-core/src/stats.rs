@@ -1,8 +1,11 @@
 //! What the test measures. The firmware owns the counters; the GUI only displays them.
 
+use crate::bus::BusKind;
+
 /// One bus's counters for the current telemetry window and for the whole run.
 #[derive(Clone, Copy)]
 pub struct BusStats {
+    pub kind: BusKind,
     pub window_start_us: u64,
     pub tx_ok_window: u32,
     pub tx_fail_window: u32,
@@ -16,8 +19,9 @@ pub struct BusStats {
 }
 
 impl BusStats {
-    pub fn new(now_us: u64) -> Self {
+    pub fn new(now_us: u64, kind: BusKind) -> Self {
         Self {
+            kind,
             window_start_us: now_us,
             tx_ok_window: 0,
             tx_fail_window: 0,
@@ -70,14 +74,16 @@ impl BusStats {
         }
     }
 
-    /// Load in per mille, counting frames actually on the bus. 120 bits is a conservative
-    /// standard 8-byte frame including stuffing and the 3-bit inter-frame space.
+    /// Load in per mille, counting frames actually on the bus. The frame cost is the bus kind's
+    /// nominal-bit equivalent: 120 bits for a classic 8-byte frame, 60 for an 8-byte FD frame with
+    /// bit-rate switching.
     pub fn load_permille(&self, now_us: u64) -> (u16, u16) {
         let elapsed_us = now_us.saturating_sub(self.window_start_us).max(1);
+        let bits = u64::from(self.kind.frame_bits());
         let frames = u64::from(self.tx_ok_window) + u64::from(self.rx_window);
         let attempted = frames + u64::from(self.tx_fail_window);
-        let load = (frames * 120 * 1000 / elapsed_us).min(2000) as u16;
-        let attempt = (attempted * 120 * 1000 / elapsed_us).min(2000) as u16;
+        let load = (frames * bits * 1000 / elapsed_us).min(2000) as u16;
+        let attempt = (attempted * bits * 1000 / elapsed_us).min(2000) as u16;
         (load, attempt)
     }
 }
