@@ -1,7 +1,7 @@
 //! A serial port on a background thread. The UI thread only polls lines and writes commands, so a
 //! board that stops answering cannot freeze the window.
 
-use serialport::SerialPort;
+use serialport::{SerialPort, SerialPortType};
 use std::io::{ErrorKind, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -105,6 +105,11 @@ impl Drop for SerialLink {
     }
 }
 
+/// The USB identity the DM-MC-02 firmware presents. Keep this in step with `device_config` in
+/// `firmware/src/main.rs`.
+pub const BOARD_VID: u16 = 0xC0DE;
+pub const BOARD_PID: u16 = 0xCAFE;
+
 pub fn list_ports() -> Vec<String> {
     let mut ports: Vec<String> = serialport::available_ports()
         .unwrap_or_default()
@@ -113,4 +118,17 @@ pub fn list_ports() -> Vec<String> {
         .collect();
     ports.sort();
     ports
+}
+
+/// The first USB CDC port whose VID/PID is the test board's, if one is present.
+pub fn board_port() -> Option<String> {
+    serialport::available_ports()
+        .ok()?
+        .into_iter()
+        .find_map(|port| match port.port_type {
+            SerialPortType::UsbPort(info) if info.vid == BOARD_VID && info.pid == BOARD_PID => {
+                Some(port.port_name)
+            }
+            _ => None,
+        })
 }

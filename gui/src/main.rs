@@ -14,7 +14,7 @@ use model::{
     BusSnapshot, CsvLog, History, MotorEntry, MotorSample, Profile, Sample, allowed_models,
     allowed_modes, bytes_hex, endian_label, field_kind_label, field_type_label, quantity_label,
 };
-use serial::{LinkEvent, SerialLink, list_ports};
+use serial::{LinkEvent, SerialLink, board_port, list_ports};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -123,8 +123,16 @@ impl GuiApp {
             app.load_demo_motors();
             app.log("demo mode: no serial port is opened");
         } else {
-            app.log("Connect the board's USB-C port, pick its usbmodem/COM port, then Connect.");
             app.log("Add motors under Motors, apply once, then START.");
+            if let Some(port) = board_port() {
+                app.port = port.clone();
+                app.log(format!("found the test board on {port}; connecting"));
+                app.connect();
+            } else {
+                app.log(
+                    "no test board found; plug in its USB-C port, press Refresh, then Connect.",
+                );
+            }
         }
         app
     }
@@ -223,7 +231,9 @@ impl GuiApp {
 
     fn refresh_ports(&mut self) {
         self.ports = list_ports();
-        if !self.ports.contains(&self.port) {
+        if let Some(port) = board_port() {
+            self.port = port;
+        } else if !self.ports.contains(&self.port) {
             self.port = preferred_port(&self.ports);
         }
     }
