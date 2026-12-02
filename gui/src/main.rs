@@ -11,8 +11,8 @@ use can_bus_core::{Bus, BusMask};
 use eframe::egui::{self, RichText};
 use egui_plot::{Legend, Line, LineStyle, Plot};
 use model::{
-    BusSnapshot, CsvLog, History, MotorEntry, MotorSample, Profile, Sample, allowed_models,
-    allowed_modes, bytes_hex, endian_label, field_kind_label, field_type_label, quantity_label,
+    BusSnapshot, CsvLog, History, MotorEntry, Profile, Sample, allowed_models, allowed_modes,
+    bytes_hex, endian_label, field_kind_label, field_type_label, quantity_label,
 };
 use serial::{LinkEvent, SerialLink, board_port, list_ports};
 use std::collections::VecDeque;
@@ -76,14 +76,11 @@ struct GuiApp {
     show_motors: bool,
     custom: Option<CustomEditor>,
     profile_name: String,
-    demo: bool,
-    demo_start: Instant,
-    demo_last: Instant,
     started_at: Instant,
 }
 
 impl GuiApp {
-    fn new(cc: &eframe::CreationContext<'_>, demo: bool, setup: bool) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, setup: bool) -> Self {
         theme::install(&cc.egui_ctx);
 
         let ports = list_ports();
@@ -92,18 +89,14 @@ impl GuiApp {
             ports,
             port,
             link: None,
-            status: if demo {
-                "demo".into()
-            } else {
-                "disconnected".into()
-            },
+            status: "disconnected".into(),
             theme: egui::ThemePreference::System,
             log_open: true,
             logs: VecDeque::new(),
             buses: [
-                BusState::new(!demo),
-                BusState::new(!demo),
-                BusState::new(!demo),
+                BusState::new(true),
+                BusState::new(true),
+                BusState::new(true),
             ],
             enabled: BusMask::only(Bus::Can1),
             view_bus: Bus::Can1,
@@ -114,25 +107,15 @@ impl GuiApp {
             show_motors: setup,
             custom: None,
             profile_name: "default".into(),
-            demo,
-            demo_start: Instant::now(),
-            demo_last: Instant::now(),
             started_at: Instant::now(),
         };
-        if demo {
-            app.load_demo_motors();
-            app.log("demo mode: no serial port is opened");
+        app.log("Add motors under Motors, apply once, then START.");
+        if let Some(port) = board_port() {
+            app.port = port.clone();
+            app.log(format!("found the test board on {port}; connecting"));
+            app.connect();
         } else {
-            app.log("Add motors under Motors, apply once, then START.");
-            if let Some(port) = board_port() {
-                app.port = port.clone();
-                app.log(format!("found the test board on {port}; connecting"));
-                app.connect();
-            } else {
-                app.log(
-                    "no test board found; plug in its USB-C port, press Refresh, then Connect.",
-                );
-            }
+            app.log("no test board found; plug in its USB-C port, press Refresh, then Connect.");
         }
         app
     }
@@ -151,7 +134,7 @@ impl GuiApp {
 
     fn set_bus_enabled(&mut self, bus: Bus, enabled: bool) {
         self.enabled.set(bus, enabled);
-        if self.link.is_some() && !self.demo {
+        if self.link.is_some() {
             self.send(&format!(
                 "BUS {} {}",
                 bus.number(),
@@ -169,54 +152,6 @@ impl GuiApp {
             if self.setup_bus == bus {
                 self.setup_bus = self.view_bus;
             }
-        }
-    }
-
-    fn load_demo_motors(&mut self) {
-        let mut gm = MotorEntry::new(Model::Gm6020, 1);
-        gm.target = 100.0;
-        let mut m3508 = MotorEntry::new(Model::DjiM3508, 2);
-        m3508.target = 150.0;
-        let mut dm = MotorEntry::new(Model::Dm4310, 3);
-        dm.master_id = 4;
-        dm.target = 120.0;
-        let mut lk = MotorEntry::new(Model::LkMg4010, 5);
-        lk.set_mode(ControlMode::Speed);
-        lk.target = 200.0;
-        self.buses[Bus::Can1.index()].motors = vec![gm, m3508, dm, lk];
-
-        let mut a = MotorEntry::new(Model::Dm4310, 1);
-        a.master_id = 0x11;
-        a.target = 120.0;
-        let mut b = MotorEntry::new(Model::Dm4340, 2);
-        b.master_id = 0x12;
-        b.set_mode(ControlMode::PositionVelocity);
-        b.target = 60.0;
-        let mut c = MotorEntry::new(Model::Dm8009, 3);
-        c.master_id = 0x13;
-        c.set_mode(ControlMode::Velocity);
-        c.target = 80.0;
-        self.buses[Bus::Can2.index()].motors = vec![a, b, c];
-
-        let mut d = MotorEntry::new(Model::Dm4340P, 1);
-        d.master_id = 0x21;
-        d.target = 50.0;
-        let mut e = MotorEntry::new(Model::Dm6248P, 2);
-        e.master_id = 0x22;
-        e.set_mode(ControlMode::ForcePosition);
-        e.target = 40.0;
-        let mut f = MotorEntry::new(Model::Dm8009P, 3);
-        f.master_id = 0x23;
-        f.set_mode(ControlMode::Velocity);
-        f.target = 70.0;
-        self.buses[Bus::Can3.index()].motors = vec![d, e, f];
-
-        for state in &mut self.buses {
-            state.selected = (!state.motors.is_empty()).then_some(0);
-            state.config_dirty = false;
-            state.latest = None;
-            state.history.clear();
-            state.history.resize(state.motors.len());
         }
     }
 
@@ -239,10 +174,6 @@ impl GuiApp {
     }
 
     fn connect(&mut self) {
-        if self.demo {
-            self.status = "demo".into();
-            return;
-        }
         if self.port.is_empty() {
             self.log("no serial port: plug in the board's USB-C data port");
             return;
@@ -305,10 +236,6 @@ impl GuiApp {
     }
 
     fn send(&mut self, line: &str) {
-        if self.demo {
-            self.log(format!("demo> {line}"));
-            return;
-        }
         let result = self.link.as_ref().map(|link| link.send(line));
         match result {
             Some(Ok(())) => {}
@@ -539,70 +466,6 @@ impl GuiApp {
         }
     }
 
-    fn tick_demo(&mut self) {
-        if self.demo_last.elapsed() < Duration::from_millis(20) {
-            return;
-        }
-        self.demo_last = Instant::now();
-        let t_ms = self.demo_start.elapsed().as_millis() as u64;
-        let t = t_ms as f32 / 1000.0;
-        let buses: Vec<Bus> = self.enabled.iter().collect();
-        for bus in buses {
-            let state = self.state_mut(bus);
-            let count = state.motors.len();
-            if count == 0 {
-                continue;
-            }
-            let mut sample = Sample {
-                bus,
-                seq: t_ms / 20,
-                t_ms,
-                config_version: 1,
-                count,
-                running: true,
-                load: 640,
-                attempt: 655,
-                tx_ok: count as u32,
-                tx_fail: 0,
-                rx: count as u32 * 10,
-                budget: 0,
-                dt_max_us: 1040,
-                work_max_us: 210,
-                overruns: 0,
-                total_loss: 3,
-                telemetry_drop: 0,
-                total_lost: 2,
-                total_expected: 6000,
-                tec: 0,
-                rec: 0,
-                lec: 0,
-                bus_off: false,
-                error_passive: false,
-                error_warning: false,
-                motors: Vec::with_capacity(count),
-            };
-            for (index, entry) in state.motors.iter().enumerate() {
-                let phase = index as f32 * 0.7;
-                let actual = entry.target + (t * 2.0 + phase).sin() * 8.0;
-                sample.motors.push(MotorSample {
-                    target: entry.target,
-                    actual,
-                    current: 0.8 + (t + phase).cos() * 0.2,
-                    torque: 0.4 + (t * 0.5 + phase).sin() * 0.1,
-                    temp: 35 + index as i16,
-                    age: 2,
-                    loss: (index as u16 * 2) % 7,
-                    accuracy: 980,
-                    mae: 2.2,
-                    state: 1,
-                });
-            }
-            state.running = true;
-            state.history.push(&sample);
-            state.latest = Some(sample);
-        }
-    }
-
     fn save_profile(&mut self) {
         let name = safe_name(&self.profile_name);
         if name.is_empty() {
@@ -736,9 +599,6 @@ impl GuiApp {
                     palette.muted_text
                 };
                 ui.colored_label(color, &self.status);
-                if self.demo {
-                    ui.colored_label(palette.warning, "DEMO");
-                }
                 ui.label(
                     RichText::new("The board's USB-C port is the link.").color(palette.muted_text),
                 );
@@ -1162,7 +1022,7 @@ impl GuiApp {
             if ui.button("Apply config").clicked() {
                 self.apply_config(false);
             }
-            if running && !self.demo {
+            if running {
                 ui.colored_label(palette.warning, "Stop before applying.");
             }
             ui.separator();
@@ -1517,9 +1377,6 @@ impl eframe::App for GuiApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_serial();
-        if self.demo {
-            self.tick_demo();
-        }
         self.motors_window(&ctx);
         self.custom_window(&ctx);
 
@@ -1731,7 +1588,6 @@ fn quantity_combo(ui: &mut egui::Ui, id: &str, value: &mut Quantity) {
 }
 
 fn main() -> eframe::Result<()> {
-    let demo = std::env::args().any(|arg| arg == "--demo");
     let setup = std::env::args().any(|arg| arg == "--setup");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -1743,6 +1599,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "CAN bus test platform",
         options,
-        Box::new(move |cc| Ok(Box::new(GuiApp::new(cc, demo, setup)))),
+        Box::new(move |cc| Ok(Box::new(GuiApp::new(cc, setup)))),
     )
 }

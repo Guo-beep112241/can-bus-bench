@@ -129,10 +129,7 @@ Or, from the repository root:
 
 ```sh
 cargo run --release -p can-bus-gui
-cargo run --release -p can-bus-gui -- --demo    # no board needed
 ```
-
-`--demo` feeds synthetic telemetry so the interface can be checked without hardware.
 
 The Theme selector in the top-right follows the system appearance by default and can be set to
 System, Dark or Light. The bottom Board messages log can be collapsed with its Collapse/Expand

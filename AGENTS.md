@@ -70,10 +70,10 @@ cargo clippy --release -- -D warnings
 cargo build --release
 ```
 
-Run the GUI without hardware:
+Run the GUI:
 
 ```sh
-cargo run --release -p can-bus-gui -- --demo
+cargo run --release -p can-bus-gui
 ```
 
 Firmware build + flash (needs a probe; see `firmware/.cargo/config.toml`):

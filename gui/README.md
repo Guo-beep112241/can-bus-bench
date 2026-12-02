@@ -13,6 +13,5 @@ At startup the GUI looks for the board's USB identity (`0xC0DE:0xCAFE`) and conn
 ```sh
 ./run.command               # macOS/Linux
 .\run.ps1                   # Windows
-cargo run --release -p can-bus-gui -- --demo
 ```
 
