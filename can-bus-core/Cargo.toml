@@ -9,3 +9,8 @@ publish.workspace = true
 can-frame.workspace = true
 devices.workspace = true
 embassy-time = { workspace = true, features = ["tick-hz-1_000_000"] }
+
+# The host tests need embassy-time's std driver. The MCU build keeps the driver supplied by the
+# firmware's embassy-stm32 time driver instead.
+[target.'cfg(not(target_os = "none"))'.dependencies]
+embassy-time = { workspace = true, features = ["std"] }
