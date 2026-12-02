@@ -92,7 +92,7 @@ probe-rs reset --chip STM32H723VGTx
 |---|---|---|
 | Windows | `can-bus-gui-<version>-windows-x64.zip` | 解压后运行 `CAN Bus Bench.exe` |
 | macOS | `can-bus-gui-<version>-macos-universal.zip` | 解压后打开 `CAN Bus Bench.app` |
-| Linux | `can-bus-gui-<version>-linux-amd64.deb` | `sudo apt install ./can-bus-gui-*.deb` |
+| Linux | `can-bus-gui-<version>-linux-amd64.deb` | `sudo apt install ./can-bus-gui-*.deb`；串口被拒时把用户加入 `dialout` 组 |
 
 程序会按开发板的 USB 标识（`0xC0DE:0xCAFE`）自动选择端口并在启动时连接；如果板子是后插的，
 点 `Refresh` 再点 `Connect`。包未做代码签名，首次运行可能被 SmartScreen 或 Gatekeeper 拦截，

@@ -30,3 +30,5 @@ Linux:
 - .deb 安装：sudo apt install ./can-bus-gui-<version>-linux-amd64.deb
 - 依赖：libudev、libxkbcommon、Wayland/X11、OpenGL/Vulkan。
 - 安装后从应用菜单打开 CAN Bus Bench，或运行 can-bus-gui。
+- 如果无法打开串口，让当前用户加入 dialout 组，然后重新登录：
+  sudo usermod -aG dialout "$USER"
