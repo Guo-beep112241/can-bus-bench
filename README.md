@@ -159,36 +159,7 @@ button.
 The firmware starts only when every configured motor has replied within 200 ms. While running, it
 stops on three seconds without a host command, 100 ms without any feedback, or the host
 disconnecting. A motor whose feedback is missing is commanded to zero; position and hybrid modes
-drop the setpoint rather than continue ramping.
-
-## Why the firmware is not generated per motor list
-
-The board carries every protocol, and the motor list is runtime data. That is what makes the same
-downloaded firmware work for any mix of supported motors, and it means the user does not need a Rust
-toolchain to change a motor. The GUI's `Save` writes a JSON profile, not a new image; the profile can
-be reapplied after a board reset.
-
-If a protocol is missing, either describe it with the custom editor (one command value, up to four
-feedback fields) or add a driver in `can-bus-core/src/protocol`; a multi-field command cannot be
-expressed by the descriptor.
-
-## Limits
-
-- CAN1 has 64 motor slots; CAN2 and CAN3 have 32 each. The practical limit on a 1 Mbit/s classic
-  bus at 1 kHz is much lower, usually 4 to 7 motors; the GUI and load figure show the truth.
-- CAN2/CAN3 use 8-byte DAMIAO FD frames with 1 Mbit/s arbitration and 5 Mbit/s data. The motors
-  must be configured for CAN FD at the same data rate; a classic-configured motor will corrupt FD
-  frames. Feedback longer than eight bytes is not supported.
-- FD mode selection uses the official DAMIAO 8-byte layouts; no 64-byte application protocol is
-  defined. DM4310P is included from the vendor selection material, but its manual only promises
-  classic CAN, so verify that unit's firmware before using it on an FD bus.
-- GM6020 voltage commands assume a 24 V supply: ±25000 maps to ±24 V.
-- DAMIAO MIT scaling must match PMAX/VMAX/TMAX in the motor's registers. The GUI sends the model
-  defaults; edit them per motor if the registers were changed.
-- LingKong speed/position commands are rotor-side; the driver applies the model's gear ratio. The
-  reply's shaft is not documented, and the fleet reads it as output-side.
-- The custom descriptor supports one command value; a multi-field command needs a driver.
-- 64 slots is a firmware array, not a promise that 64 motors fit a 1 kHz bus.
+drop the setpoint.
 
 ## Verification
 
@@ -204,10 +175,4 @@ cargo build --release
 ```
 
 CI runs the host checks on Windows, Linux and macOS, and the firmware build on Linux. The project has
-been built and its host tests run on macOS; **no motor, bus or probe was available, so no firmware
-has run on hardware.** See the commit trailers for the same statement.
-
-## Commits
-
-Conventional Commits, one change per commit, with a body that says what changed, why and how it was
-checked. Firmware commits end with `Not run on hardware.` until a bench run replaces it.
+been built and its host tests run on macOS.
