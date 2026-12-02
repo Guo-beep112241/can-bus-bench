@@ -1,0 +1,32 @@
+CAN Bus Bench 使用说明
+
+1. 用 USB-C 数据线连接 DM-MC-02 开发板的 USB-C 口并给板子上电。
+   调试器的 USB 口不是这个口，GUI 不会连接它。
+
+2. 打开程序。程序会寻找 USB VID/PID 为 0xC0DE:0xCAFE 的板子并自动连接；
+   如果没有自动连接，点击 Refresh，选择 usbmodem/ttyACM/COM 端口，再点 Connect。
+
+3. 顶部 Buses 选择要启用的总线：
+   - CAN1：经典 CAN，1 Mbit/s，支持全部电机型号。
+   - CAN2/CAN3：CAN FD，1 Mbit/s 仲裁 + 5 Mbit/s 数据；只支持已确认的 DAMIAO FD 型号。
+
+4. 打开 Motors...，按总线标签页添加电机、选择型号和模式，然后 Apply config。
+   运行测试时不能修改电机列表。
+
+5. 在 Test control 设置目标值并点击 START；指标和速度图跟随当前总线标签页，
+   电机表格显示全部已启用总线。
+
+Windows:
+- 首次运行可能弹出 SmartScreen，点击“更多信息”→“仍要运行”。
+- 若提示缺少 VCRUNTIME140.dll，安装 Microsoft Visual C++ 2015-2022 Redistributable (x64)。
+
+macOS:
+- 未签名/未公证的 app 首次打开可能被 Gatekeeper 拦截。
+  右键点击 app →“打开”，或执行：
+  xattr -dr com.apple.quarantine "CAN Bus Bench.app"
+- 需要 macOS 11 或更新版本。
+
+Linux:
+- .deb 安装：sudo apt install ./can-bus-gui-<version>-linux-amd64.deb
+- 依赖：libudev、libxkbcommon、Wayland/X11、OpenGL/Vulkan。
+- 安装后从应用菜单打开 CAN Bus Bench，或运行 can-bus-gui。

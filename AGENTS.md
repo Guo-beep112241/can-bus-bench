@@ -129,7 +129,10 @@ Before reporting a change complete, run the checks that cover the code you touch
   and how it was checked.
 - **Hardware disclaimer:** firmware commits end with `Not run on hardware.` until an actual bench run
   replaces that statement. The repo currently has no record of firmware running on hardware.
-- **Do not commit** `target/`, `firmware/target/`, `logs/`, `profiles/`, or `*.csv`.
+- **Do not commit** `target/`, `firmware/target/`, `dist/`, `logs/`, `profiles/`, or `*.csv`.
+- **Release assets** are native packages produced by `packaging/`: a Windows zip, a macOS `.app`
+  zip, and a Linux `.deb`. Do not replace them with raw GUI binaries. macOS/Windows signing is
+  optional and driven by CI secrets, not by local scripts.
 - **Generated/known limits:** CAN1 holds 64 slots and each FD bus 32; the practical 1 Mbit/s,
   1 kHz limit is about 4–7 motors. Do not present the slot count as a supported simultaneous count.
 - CAN1 is classic 1 Mbit/s. CAN2/CAN3 are CAN FD at 1 Mbit/s nominal and 5 Mbit/s data; FD buses

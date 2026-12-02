@@ -17,12 +17,17 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out the platform
+        uses: actions/checkout@v4
         with:
           path: ci/can-bus-test
-      - uses: dtolnay/rust-toolchain@master
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
+      - name: Install macOS targets
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Install Linux GUI libraries
         if: runner.os == 'Linux'
         run: |
@@ -30,22 +35,31 @@ jobs:
           sudo apt-get install -y \
             libudev-dev libxkbcommon-dev libwayland-dev libx11-dev \
             libgl1-mesa-dev libvulkan-dev pkg-config
-      - name: Build
+      - name: Build and package (macOS)
+        if: runner.os == 'macOS'
         working-directory: ci/can-bus-test
-        run: cargo build --release -p can-bus-gui
-      - name: Package
-        working-directory: ci/can-bus-test
-        shell: bash
         run: |
-          mkdir -p dist
-          case "${{ runner.os }}" in
-            Windows) cp target/release/can-bus-gui.exe dist/can-bus-gui-windows.exe ;;
-            macOS) cp target/release/can-bus-gui dist/can-bus-gui-macos ;;
-            Linux) cp target/release/can-bus-gui dist/can-bus-gui-linux ;;
-          esac
-          cp README.md dist/
-          cp README.zh-CN.md dist/
-          cp -R docs dist/docs
+          cargo build --release -p can-bus-gui --target aarch64-apple-darwin
+          cargo build --release -p can-bus-gui --target x86_64-apple-darwin
+          lipo -create -output target/release/can-bus-gui-universal \
+            target/aarch64-apple-darwin/release/can-bus-gui \
+            target/x86_64-apple-darwin/release/can-bus-gui
+          ./packaging/macos.sh "${GITHUB_REF_NAME#v}" target/release/can-bus-gui-universal
+      - name: Build and package (Windows)
+        if: runner.os == 'Windows'
+        working-directory: ci/can-bus-test
+        shell: pwsh
+        run: |
+          $env:RUSTFLAGS = "-C target-feature=+crt-static"
+          cargo build --release -p can-bus-gui
+          $version = $env:GITHUB_REF_NAME.TrimStart("v")
+          ./packaging/windows.ps1 -Version $version -Binary target/release/can-bus-gui.exe
+      - name: Build and package (Linux)
+        if: runner.os == 'Linux'
+        working-directory: ci/can-bus-test
+        run: |
+          cargo build --release -p can-bus-gui
+          ./packaging/linux-deb.sh "${GITHUB_REF_NAME#v}" target/release/can-bus-gui amd64
       - uses: actions/upload-artifact@v4
         with:
           name: can-bus-gui-${{ matrix.os }}
@@ -55,10 +69,12 @@ jobs:
     name: Firmware
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out the platform
+        uses: actions/checkout@v4
         with:
           path: ci/can-bus-test
-      - uses: dtolnay/rust-toolchain@master
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
           targets: thumbv7em-none-eabihf
@@ -91,9 +107,8 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            can-bus-gui-linux
-            can-bus-gui-macos
-            can-bus-gui-windows.exe
+            *.zip
+            *.deb
             can-bus-test
             README.md
             README.zh-CN.md

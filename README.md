@@ -98,7 +98,22 @@ probe-rs reset --chip STM32H723VGTx
 The probe and the board's USB-C port are two different USB devices. The GUI connects to the board's
 USB-C port, not the probe's serial port.
 
-## Run the GUI
+## Download a prebuilt app
+
+Each GitHub Release carries native packages:
+
+| System | Asset | How to open |
+|---|---|---|
+| Windows | `can-bus-gui-<version>-windows-x64.zip` | Unzip and run `CAN Bus Bench.exe` |
+| macOS | `can-bus-gui-<version>-macos-universal.zip` | Unzip and open `CAN Bus Bench.app` |
+| Linux | `can-bus-gui-<version>-linux-amd64.deb` | `sudo apt install ./can-bus-gui-*.deb` |
+
+The app looks for the board's USB identity (`0xC0DE:0xCAFE`), selects that port and connects on
+startup. If the board was plugged in later, press `Refresh` and then `Connect`. The first launch may
+be blocked by SmartScreen or Gatekeeper because the packages are not code-signed; see `USAGE.txt`
+inside the archive.
+
+## Run the GUI from source
 
 ```sh
 cd gui

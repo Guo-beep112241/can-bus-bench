@@ -29,8 +29,8 @@
 
 CAN1 接受表内全部型号。CAN2/CAN3 是 CAN FD 总线，只提供已确认支持 FD 的 DAMIAO 型号：
 DM4310、DM4310P、DM4340、DM4340P、DM6248P、DM8009、DM8009P，模式为 MIT、位置-速度、速度、
-力-位置；一对四共享电流模式只在 CAN1 提供。DJI、LingKong 和自定义电机在本项目中仅支持经典
-CAN。DAMIAO 的 FD 应用层仍是 8 字节协议，帧本身使用真正的 FD 格式并开启速率切换。
+力-位置。
+
 
 **若使用的电机不在支持列表中，可查阅其 CAN 协议，并在“Custom CAN protocol”中配置（仅 CAN1）。**
 
@@ -83,9 +83,22 @@ probe-rs download --chip STM32H723VGTx --verify \
 probe-rs reset --chip STM32H723VGTx
 ```
 
-调试器和板载 USB-C 口是两个不同的 USB 设备。GUI 连接的是板载 USB-C 口，不是调试器的串口。
 
-## 运行 GUI
+## 下载预编译版本
+
+每个 GitHub Release 都提供对应系统的包：
+
+| 系统 | 包名 | 使用方式 |
+|---|---|---|
+| Windows | `can-bus-gui-<version>-windows-x64.zip` | 解压后运行 `CAN Bus Bench.exe` |
+| macOS | `can-bus-gui-<version>-macos-universal.zip` | 解压后打开 `CAN Bus Bench.app` |
+| Linux | `can-bus-gui-<version>-linux-amd64.deb` | `sudo apt install ./can-bus-gui-*.deb` |
+
+程序会按开发板的 USB 标识（`0xC0DE:0xCAFE`）自动选择端口并在启动时连接；如果板子是后插的，
+点 `Refresh` 再点 `Connect`。包未做代码签名，首次运行可能被 SmartScreen 或 Gatekeeper 拦截，
+处理方式见压缩包内的 `USAGE.txt`。
+
+## 从源码运行 GUI
 
 ```sh
 cd gui
@@ -101,17 +114,13 @@ cd gui
 
 ```sh
 cargo run --release -p can-bus-gui
-cargo run --release -p can-bus-gui -- --demo    # 无需板子
 ```
 
-`--demo` 会生成模拟遥测，便于在没有硬件时检查界面。
 
-右上角的 Theme 选择器默认跟随系统外观，可切换 System / Dark / Light；底部的 Board messages
-日志面板可用 Collapse / Expand 按钮收起或展开。
 
 ## 使用
 
-1. 通过 USB 或外部电源给板子上电，并把板载 USB-C 口连接到电脑。
+1. 通过 **USB 或 外部电源** 给板子上电，并把板载 USB-C 口连接到电脑。
 2. 在 GUI 中点击 `Refresh`，选择板子的 `usbmodem`/`ttyACM`/`COM` 端口，然后点击 `Connect`。
    在顶部 `Buses` 勾选要启用的总线。固件会返回 `CAPS` 和 `STATUS`，并自动下发已启用总线的
    电机列表。

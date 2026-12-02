@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=CAN Bus Bench
+Comment=Configure and monitor CAN and CAN FD motor buses
+Exec=can-bus-gui
+Icon=can-bus-gui
+Terminal=false
+Categories=Utility;Engineering;
+Keywords=CAN;FDCAN;motor;RoboMaster;
