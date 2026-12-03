@@ -11,6 +11,8 @@ devices.workspace = true
 embassy-time = { workspace = true, features = ["tick-hz-1_000_000"] }
 
 # The host tests need embassy-time's std driver. The MCU build keeps the driver supplied by the
-# firmware's embassy-stm32 time driver instead.
+# firmware's embassy-stm32 time driver instead. Use the generic timer queue: the default integrated
+# queue references embassy-executor's __embassy_time_queue_item_from_waker, which the host test
+# binaries do not link (link.exe on Windows reports it as an unresolved external).
 [target.'cfg(not(target_os = "none"))'.dependencies]
-embassy-time = { workspace = true, features = ["std"] }
+embassy-time = { workspace = true, features = ["std", "generic-queue-16"] }
